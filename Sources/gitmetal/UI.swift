@@ -105,14 +105,14 @@ final class TerminalUI {
         writeBlock([
             heading("benchmark complete", color: .green),
             row("attempts", formatInteger(result.attempts)),
-            row("elapsed", formatDecimal(result.elapsed) + " s"),
+            row("elapsed", formatDuration(result.elapsed)),
             row("throughput", formatDecimal(result.averageMHPerSecond) + " MH/s"),
         ])
     }
 
     func printSearchResult(
         attempts: UInt64,
-        elapsed: TimeInterval,
+        elapsed: Duration,
         counterHex: String,
         finalSHA: String,
         updatedHead: String?,
@@ -226,17 +226,11 @@ final class TerminalUI {
     }
 }
 
-private func formatDuration(_ interval: TimeInterval) -> String {
-    if interval < 1 {
-        let milliseconds = max(1, Int((interval * 1_000).rounded()))
-        return "\(milliseconds) ms"
+private func formatDuration(_ duration: Duration) -> String {
+    if duration < .seconds(1) {
+        return duration.formatted(.units(allowed: [.milliseconds], fractionalPart: .hide))
     }
-
-    let totalSeconds = Int(interval)
-    let hours = totalSeconds / 3600
-    let minutes = (totalSeconds % 3600) / 60
-    let seconds = totalSeconds % 60
-    return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+    return duration.formatted(.time(pattern: .hourMinuteSecond))
 }
 
 private func formatDecimal(_ value: Double, fractionDigits: Int = 2) -> String {

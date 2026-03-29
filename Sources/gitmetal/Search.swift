@@ -26,29 +26,38 @@ enum MetalSearcherError: LocalizedError {
 
 struct ProgressSnapshot {
     let attempts: UInt64
-    let elapsed: TimeInterval
+    let elapsed: Duration
     let lastRateMH: Double
     let averageRateMH: Double
 }
 
 struct BenchmarkResult {
     let attempts: UInt64
-    let elapsed: TimeInterval
+    let elapsed: Duration
 
     var averageMHPerSecond: Double {
-        guard elapsed > 0 else { return 0 }
-        return Double(attempts) / elapsed / 1_000_000
+        let seconds = elapsed.seconds
+        guard seconds > 0 else { return 0 }
+        return Double(attempts) / seconds / 1_000_000
     }
 }
 
 struct SearchResult {
     let counter: UInt64
     let attempts: UInt64
-    let elapsed: TimeInterval
+    let elapsed: Duration
 
     var averageRateMH: Double {
-        guard elapsed > 0 else { return 0 }
-        return Double(attempts) / elapsed / 1_000_000
+        let seconds = elapsed.seconds
+        guard seconds > 0 else { return 0 }
+        return Double(attempts) / seconds / 1_000_000
+    }
+}
+
+private extension Duration {
+    var seconds: Double {
+        let c = self.components
+        return Double(c.seconds) + Double(c.attoseconds) * 1e-18
     }
 }
 
@@ -142,7 +151,7 @@ final class MetalSearcher {
                 globalSize: globalSize,
                 dispatchConfiguration: dispatchConfiguration
             ) {
-                let elapsed = searchStarted.duration(to: clock.now).timeInterval
+                let elapsed = searchStarted.duration(to: clock.now)
                 let attempts = found &- start &+ 1
                 return SearchResult(counter: found, attempts: attempts, elapsed: elapsed)
             }
@@ -150,16 +159,15 @@ final class MetalSearcher {
             if let progress {
                 let attempts = currentStart &+ dispatchConfiguration.candidatesPerDispatch &- start
                 let now = clock.now
-                let elapsedDuration = searchStarted.duration(to: now)
                 if lastTimestamp.duration(to: now) >= Self.progressRefreshInterval {
-                    let elapsed = elapsedDuration.timeInterval
+                    let elapsed = searchStarted.duration(to: now)
+                    let deltaElapsed = lastTimestamp.duration(to: now)
                     let deltaAttempts = attempts &- lastAttempts
-                    let deltaTime = lastTimestamp.duration(to: now).timeInterval
                     let snapshot = ProgressSnapshot(
                         attempts: attempts,
                         elapsed: elapsed,
-                        lastRateMH: deltaTime > 0 ? Double(deltaAttempts) / deltaTime / 1_000_000 : 0,
-                        averageRateMH: elapsed > 0 ? Double(attempts) / elapsed / 1_000_000 : 0
+                        lastRateMH: deltaElapsed.seconds > 0 ? Double(deltaAttempts) / deltaElapsed.seconds / 1_000_000 : 0,
+                        averageRateMH: elapsed.seconds > 0 ? Double(attempts) / elapsed.seconds / 1_000_000 : 0
                     )
                     progress(snapshot, precisionBits)
                     lastTimestamp = now
@@ -207,15 +215,15 @@ final class MetalSearcher {
 
             let now = clock.now
             if let progress, lastTimestamp.duration(to: now) >= Self.progressRefreshInterval {
-                let elapsed = started.duration(to: now).timeInterval
+                let elapsed = started.duration(to: now)
                 progress(
                     ProgressSnapshot(
                         attempts: attempts,
                         elapsed: elapsed,
                         lastRateMH: 0,
-                        averageRateMH: elapsed > 0 ? Double(attempts) / elapsed / 1_000_000 : 0
+                        averageRateMH: elapsed.seconds > 0 ? Double(attempts) / elapsed.seconds / 1_000_000 : 0
                     ),
-                    min(100, (elapsed / Self.benchmarkDuration.timeInterval) * 100)
+                    min(100, (elapsed.seconds / Self.benchmarkDuration.seconds) * 100)
                 )
                 lastTimestamp = now
             }
@@ -228,7 +236,7 @@ final class MetalSearcher {
 
         return BenchmarkResult(
             attempts: attempts,
-            elapsed: started.duration(to: clock.now).timeInterval
+            elapsed: started.duration(to: clock.now)
         )
     }
 
@@ -395,9 +403,3 @@ private extension MTLDevice {
 
 }
 
-private extension Duration {
-    var timeInterval: TimeInterval {
-        let components = self.components
-        return Double(components.seconds) + (Double(components.attoseconds) / 1_000_000_000_000_000_000)
-    }
-}
