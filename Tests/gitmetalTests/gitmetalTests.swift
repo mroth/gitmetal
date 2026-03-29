@@ -38,7 +38,7 @@ import Testing
         """.utf8
     )
 
-    let prepared = try GitCommitTool.prepareCommitterMutation(commitBody: commit)
+    let prepared = try Git.prepareCommitterMutation(commitBody: commit)
     let objectString = String(decoding: prepared.searchObject, as: UTF8.self)
 
     #expect(objectString.contains("committer Jane Doe FFFFFFFFFFFFFFFF <jane@example.com> 1711670400 +0000"))
@@ -62,8 +62,8 @@ import Testing
         """.utf8
     )
 
-    #expect(throws: GitCommitError.signedCommitUnsupported) {
-        _ = try GitCommitTool.prepareCommitterMutation(commitBody: commit)
+    #expect(throws: GitError.signedCommitUnsupported) {
+        _ = try Git.prepareCommitterMutation(commitBody: commit)
     }
 }
 

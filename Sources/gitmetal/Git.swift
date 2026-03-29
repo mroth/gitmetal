@@ -30,7 +30,7 @@ struct PreparedCommit {
     }
 }
 
-enum GitCommitError: LocalizedError, Equatable {
+enum GitError: LocalizedError, Equatable {
     case notUTF8
     case missingCommitter
     case invalidCommitterLine(String)
@@ -53,18 +53,18 @@ enum GitCommitError: LocalizedError, Equatable {
     }
 }
 
-enum GitCommitTool {
+enum Git {
     static func extractHeadCommit() throws -> Data {
         try runGit(["cat-file", "-p", "HEAD"])
     }
 
     static func prepareCommitterMutation(commitBody: Data) throws -> PreparedCommit {
         guard let commitString = String(data: commitBody, encoding: .utf8) else {
-            throw GitCommitError.notUTF8
+            throw GitError.notUTF8
         }
 
         if commitString.contains("\ngpgsig ") {
-            throw GitCommitError.signedCommitUnsupported
+            throw GitError.signedCommitUnsupported
         }
 
         let pattern = try NSRegularExpression(
@@ -74,7 +74,7 @@ enum GitCommitTool {
 
         let fullRange = NSRange(commitString.startIndex..<commitString.endIndex, in: commitString)
         guard let match = pattern.firstMatch(in: commitString, options: [], range: fullRange) else {
-            throw GitCommitError.missingCommitter
+            throw GitError.missingCommitter
         }
 
         guard
@@ -83,7 +83,7 @@ enum GitCommitTool {
             let dateRange = Range(match.range(at: 3), in: commitString),
             let fullMatchRange = Range(match.range(at: 0), in: commitString)
         else {
-            throw GitCommitError.invalidCommitterLine(commitString)
+            throw GitError.invalidCommitterLine(commitString)
         }
 
         let committerName = String(commitString[nameRange])
@@ -179,7 +179,7 @@ enum GitCommitTool {
         guard process.terminationStatus == 0 else {
             let message = String(decoding: error.isEmpty ? output : error, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw GitCommitError.gitFailed("git \(arguments.joined(separator: " ")) failed: \(message)")
+            throw GitError.gitFailed("git \(arguments.joined(separator: " ")) failed: \(message)")
         }
 
         return output

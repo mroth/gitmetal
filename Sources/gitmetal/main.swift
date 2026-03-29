@@ -2,7 +2,7 @@ import Foundation
 
 private func runCLI() throws {
     let options = try CommandLineOptions.parse(arguments: Array(CommandLine.arguments.dropFirst()))
-    let searcher = try MetalVanitySearcher()
+    let searcher = try MetalSearcher()
 
     if options.bench {
         try runBenchmark(with: options, searcher: searcher)
@@ -11,7 +11,7 @@ private func runCLI() throws {
     }
 }
 
-private func runBenchmark(with options: CommandLineOptions, searcher: MetalVanitySearcher) throws {
+private func runBenchmark(with options: CommandLineOptions, searcher: MetalSearcher) throws {
     let input = try benchmarkInput()
 
     print("Using device: \(searcher.deviceName())")
@@ -29,13 +29,13 @@ private func runBenchmark(with options: CommandLineOptions, searcher: MetalVanit
     print("Average throughput: \(String(format: "%.2f", result.averageMHPerSecond)) MH/s")
 }
 
-private func runSearch(with options: CommandLineOptions, searcher: MetalVanitySearcher) throws {
+private func runSearch(with options: CommandLineOptions, searcher: MetalSearcher) throws {
     guard let prefix = options.prefix else {
         throw CLIError("Missing hex prefix")
     }
 
-    let commitBody = try GitCommitTool.extractHeadCommit()
-    let prepared = try GitCommitTool.prepareCommitterMutation(commitBody: commitBody)
+    let commitBody = try Git.extractHeadCommit()
+    let prepared = try Git.prepareCommitterMutation(commitBody: commitBody)
 
     if !options.quiet {
         print("Using device: \(searcher.deviceName())")
@@ -58,8 +58,8 @@ private func runSearch(with options: CommandLineOptions, searcher: MetalVanitySe
     print("Final SHA-1: \(finalSHA)")
 
     if options.writeChanges {
-        try GitCommitTool.amendHead(preparedCommit: prepared, counterHex: counterHex)
-        let head = try GitCommitTool.currentHeadSHA()
+        try Git.amendHead(preparedCommit: prepared, counterHex: counterHex)
+        let head = try Git.currentHeadSHA()
         print("Updated HEAD: \(head)")
     } else {
         print("Dry run only. Re-run with --write to amend HEAD.")
@@ -67,11 +67,11 @@ private func runSearch(with options: CommandLineOptions, searcher: MetalVanitySe
 }
 
 private func benchmarkInput() throws -> (prepared: PreparedCommit, source: String) {
-    if let headPrepared = try? GitCommitTool.prepareCommitterMutation(commitBody: GitCommitTool.extractHeadCommit()) {
+    if let headPrepared = try? Git.prepareCommitterMutation(commitBody: Git.extractHeadCommit()) {
         return (headPrepared, "HEAD commit shape")
     }
 
-    return (try GitCommitTool.makeBenchmarkCommit(), "synthetic fallback shape")
+    return (try Git.makeBenchmarkCommit(), "synthetic fallback shape")
 }
 
 do {

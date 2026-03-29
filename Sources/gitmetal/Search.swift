@@ -41,7 +41,7 @@ struct BenchmarkResult {
     }
 }
 
-final class MetalVanitySearcher {
+final class MetalSearcher {
     private static let iterationsPerThread: UInt32 = 8
     private static let benchmarkDuration: TimeInterval = 5
     private static let benchmarkPrecisionBits: UInt32 = 36
