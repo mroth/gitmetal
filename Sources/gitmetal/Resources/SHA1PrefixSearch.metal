@@ -7,19 +7,12 @@ constant uchar kHexDigits[16] = {
     '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
 };
 
-inline uint loadPatchedWord(
-    device const uint *messageWords,
+inline uint buildPatchedWord(
     constant uchar *variantBytes,
     ulong current,
-    uint variantWordIndex,
-    uint variantByteOffset,
-    uint wordIndex
+    uint localWord,
+    uint variantByteOffset
 ) {
-    if (wordIndex < variantWordIndex || wordIndex > variantWordIndex + 4u) {
-        return messageWords[wordIndex];
-    }
-
-    const uint localWord = wordIndex - variantWordIndex;
     const uint byteBase = localWord * 4u;
     uint result = 0u;
 
@@ -36,31 +29,15 @@ inline uint loadPatchedWord(
     return result;
 }
 
-inline uint sha1Mix(uint round, uint b, uint c, uint d) {
-    if (round < 20u) {
-        return (b & c) | ((~b) & d);
+#define SHA1_STEP(FUNC, K, WORD) \
+    { \
+        const uint temp = rotate(A, 5u) + FUNC + E + K + WORD; \
+        E = D; \
+        D = C; \
+        C = rotate(B, 30u); \
+        B = A; \
+        A = temp; \
     }
-    if (round < 40u) {
-        return b ^ c ^ d;
-    }
-    if (round < 60u) {
-        return (b & c) | (b & d) | (c & d);
-    }
-    return b ^ c ^ d;
-}
-
-inline uint sha1Constant(uint round) {
-    if (round < 20u) {
-        return 0x5A827999u;
-    }
-    if (round < 40u) {
-        return 0x6ED9EBA1u;
-    }
-    if (round < 60u) {
-        return 0x8F1BBCDCu;
-    }
-    return 0xCA62C1D6u;
-}
 
 kernel void sha1PrefixSearch(
     device const uint *messageWords [[buffer(0)]],
@@ -97,16 +74,25 @@ kernel void sha1PrefixSearch(
         for (uint chunkIndex = 0; chunkIndex < chunkCount; ++chunkIndex) {
             uint W[16];
             const uint chunkBase = chunkIndex * 16u;
-
+            #pragma unroll
             for (uint t = 0; t < 16; ++t) {
-                W[t] = loadPatchedWord(
-                    messageWords,
-                    variantBytes,
-                    current,
-                    variantWordIndex,
-                    variantByteOffset,
-                    chunkBase + t
-                );
+                W[t] = messageWords[chunkBase + t];
+            }
+
+            if (chunkBase <= variantWordIndex + 4u && variantWordIndex <= chunkBase + 15u) {
+                const int firstLocalWord = int(variantWordIndex) - int(chunkBase);
+                #pragma unroll
+                for (uint patchedWord = 0; patchedWord < 5; ++patchedWord) {
+                    const int localWord = firstLocalWord + int(patchedWord);
+                    if (localWord >= 0 && localWord < 16) {
+                        W[localWord] = buildPatchedWord(
+                            variantBytes,
+                            current,
+                            patchedWord,
+                            variantByteOffset
+                        );
+                    }
+                }
             }
 
             uint A = H0;
@@ -115,27 +101,61 @@ kernel void sha1PrefixSearch(
             uint D = H3;
             uint E = H4;
 
-            for (uint round = 0; round < 80u; ++round) {
-                uint word = 0u;
-                if (round < 16u) {
-                    word = W[round];
-                } else {
-                    word = rotate(
-                        W[(round - 3u) & 15u] ^
-                        W[(round - 8u) & 15u] ^
-                        W[(round - 14u) & 15u] ^
-                        W[round & 15u],
-                        1u
-                    );
-                    W[round & 15u] = word;
-                }
+            #pragma unroll
+            for (uint round = 0; round < 16u; ++round) {
+                SHA1_STEP((B & C) | ((~B) & D), 0x5A827999u, W[round]);
+            }
 
-                const uint temp = rotate(A, 5u) + sha1Mix(round, B, C, D) + E + sha1Constant(round) + word;
-                E = D;
-                D = C;
-                C = rotate(B, 30u);
-                B = A;
-                A = temp;
+            #pragma unroll
+            for (uint round = 16u; round < 20u; ++round) {
+                const uint word = rotate(
+                    W[(round - 3u) & 15u] ^
+                    W[(round - 8u) & 15u] ^
+                    W[(round - 14u) & 15u] ^
+                    W[round & 15u],
+                    1u
+                );
+                W[round & 15u] = word;
+                SHA1_STEP((B & C) | ((~B) & D), 0x5A827999u, word);
+            }
+
+            #pragma unroll
+            for (uint round = 20u; round < 40u; ++round) {
+                const uint word = rotate(
+                    W[(round - 3u) & 15u] ^
+                    W[(round - 8u) & 15u] ^
+                    W[(round - 14u) & 15u] ^
+                    W[round & 15u],
+                    1u
+                );
+                W[round & 15u] = word;
+                SHA1_STEP(B ^ C ^ D, 0x6ED9EBA1u, word);
+            }
+
+            #pragma unroll
+            for (uint round = 40u; round < 60u; ++round) {
+                const uint word = rotate(
+                    W[(round - 3u) & 15u] ^
+                    W[(round - 8u) & 15u] ^
+                    W[(round - 14u) & 15u] ^
+                    W[round & 15u],
+                    1u
+                );
+                W[round & 15u] = word;
+                SHA1_STEP((B & C) | (B & D) | (C & D), 0x8F1BBCDCu, word);
+            }
+
+            #pragma unroll
+            for (uint round = 60u; round < 80u; ++round) {
+                const uint word = rotate(
+                    W[(round - 3u) & 15u] ^
+                    W[(round - 8u) & 15u] ^
+                    W[(round - 14u) & 15u] ^
+                    W[round & 15u],
+                    1u
+                );
+                W[round & 15u] = word;
+                SHA1_STEP(B ^ C ^ D, 0xCA62C1D6u, word);
             }
 
             H0 += A;
@@ -172,3 +192,5 @@ kernel void sha1PrefixSearch(
         return;
     }
 }
+
+#undef SHA1_STEP
