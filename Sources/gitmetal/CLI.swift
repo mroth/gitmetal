@@ -74,7 +74,8 @@ struct GitMetal: ParsableCommand {
         let result = try searcher.benchmark(
             objectWithHeader: input.prepared.searchObject,
             placeholderOffset: input.prepared.placeholderOffset,
-            globalSize: globalSize
+            globalSize: globalSize,
+            progress: quiet ? nil : ui.printBenchmarkProgress
         )
 
         ui.printBenchmarkResult(result)

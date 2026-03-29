@@ -6,11 +6,12 @@ final class TerminalUI {
         case reset = "\u{001B}[0m"
         case bold = "\u{001B}[1m"
         case dim = "\u{001B}[2m"
-        case cyan = "\u{001B}[36m"
-        case green = "\u{001B}[32m"
-        case yellow = "\u{001B}[33m"
-        case magenta = "\u{001B}[95m"
-        case red = "\u{001B}[31m"
+        case graphite = "\u{001B}[38;5;238m"
+        case steel = "\u{001B}[38;5;245m"
+        case green = "\u{001B}[38;5;107m"
+        case yellow = "\u{001B}[38;5;179m"
+        case magenta = "\u{001B}[38;5;140m"
+        case red = "\u{001B}[38;5;88m"
     }
 
     private let output: FileHandle
@@ -58,13 +59,13 @@ final class TerminalUI {
 
         if supportsDynamicUpdates {
             renderTransientBlock([
-                heading("search"),
+                heading("search", color: .yellow),
                 row("attempts", formatInteger(snapshot.attempts)),
                 row("elapsed", formatDuration(snapshot.elapsed)),
                 row("avg rate", formatDecimal(snapshot.averageRateMH) + " MH/s"),
                 row("last rate", formatDecimal(snapshot.lastRateMH) + " MH/s"),
-                meterRow("chance", percentage: cdf, color: .green),
-                meterRow("remaining", percentage: optimisticRemaining, color: .yellow),
+                meterRow("chance", percentage: cdf, barColor: .yellow),
+                meterRow("remaining", percentage: optimisticRemaining, barColor: .graphite, valueColor: .steel),
             ])
         } else {
             writeLine(
@@ -73,6 +74,24 @@ final class TerminalUI {
                 "\(formatDuration(snapshot.elapsed)) | " +
                 "\(formatDecimal(snapshot.averageRateMH)) MH/s avg | " +
                 "\(formatDecimal(cdf, fractionDigits: 1))% chance"
+            )
+        }
+    }
+
+    func printBenchmarkProgress(_ snapshot: ProgressSnapshot, completion: Double) {
+        if supportsDynamicUpdates {
+            renderTransientBlock([
+                heading("benchmark", color: .yellow),
+                row("attempts", formatInteger(snapshot.attempts)),
+                row("elapsed", formatDuration(snapshot.elapsed)),
+                meterRow("progress", percentage: completion, barColor: .yellow, valueColor: .steel),
+            ])
+        } else {
+            writeLine(
+                "[benchmark] " +
+                "\(formatInteger(snapshot.attempts)) tries | " +
+                "\(formatDuration(snapshot.elapsed)) | " +
+                "\(formatDecimal(completion, fractionDigits: 1))% complete"
             )
         }
     }
@@ -116,7 +135,7 @@ final class TerminalUI {
     }
 
     func printError(_ message: String) {
-        writeLine(colorize("error: \(message)", [.bold, .red]), to: .standardError)
+        writeLine(colorize("error: \(message)", [.bold, .yellow]), to: .standardError)
     }
 
     private func clearTransientBlock() {
@@ -138,22 +157,29 @@ final class TerminalUI {
         lastTransientLineCount = 0
     }
 
-    private func heading(_ title: String, color: ANSI = .cyan) -> String {
+    private func heading(_ title: String, color: ANSI = .red) -> String {
         colorize("[ \(title) ]", [.bold, color])
     }
 
     private func row(_ label: String, _ value: String, valueColor: ANSI? = nil) -> String {
-        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim])
+        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
         let renderedValue = valueColor.map { colorize(value, [.bold, $0]) } ?? colorize(value, [.bold])
         return "  \(renderedLabel) \(renderedValue)"
     }
 
-    private func meterRow(_ label: String, percentage: Double, color: ANSI) -> String {
-        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim])
-        let renderedValue = colorize(
-            "\(renderProgressBar(percentage: percentage, width: 24)) \(formatDecimal(percentage, fractionDigits: 1))%",
-            [.bold, color]
+    private func meterRow(
+        _ label: String,
+        percentage: Double,
+        barColor: ANSI,
+        valueColor: ANSI? = nil
+    ) -> String {
+        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
+        let bar = colorize(renderProgressBar(percentage: percentage, width: 24), [.bold, barColor])
+        let percentageText = colorize(
+            formatDecimal(percentage, fractionDigits: 1) + "%",
+            [.bold, valueColor ?? barColor]
         )
+        let renderedValue = "\(bar) \(percentageText)"
         return "  \(renderedLabel) \(renderedValue)"
     }
 

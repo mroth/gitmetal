@@ -172,7 +172,8 @@ final class MetalSearcher {
     func benchmark(
         objectWithHeader: Data,
         placeholderOffset: Int,
-        globalSize: Int
+        globalSize: Int,
+        progress: ((ProgressSnapshot, Double) -> Void)? = nil
     ) throws -> BenchmarkResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
@@ -186,6 +187,7 @@ final class MetalSearcher {
         let started = clock.now
         var currentStart: UInt64 = 0
         var attempts: UInt64 = 0
+        var lastTimestamp = started
 
         while started.duration(to: clock.now) < Self.benchmarkDuration {
             _ = try runDispatch(
@@ -197,6 +199,21 @@ final class MetalSearcher {
                 dispatchConfiguration: dispatchConfiguration
             )
             attempts &+= dispatchConfiguration.candidatesPerDispatch
+
+            let now = clock.now
+            if let progress, lastTimestamp.duration(to: now) >= Self.progressRefreshInterval {
+                let elapsed = started.duration(to: now).timeInterval
+                progress(
+                    ProgressSnapshot(
+                        attempts: attempts,
+                        elapsed: elapsed,
+                        lastRateMH: 0,
+                        averageRateMH: elapsed > 0 ? Double(attempts) / elapsed / 1_000_000 : 0
+                    ),
+                    min(100, (elapsed / Self.benchmarkDuration.timeInterval) * 100)
+                )
+                lastTimestamp = now
+            }
 
             if currentStart > UInt64.max - dispatchConfiguration.candidatesPerDispatch {
                 break
