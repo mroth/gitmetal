@@ -82,6 +82,7 @@ final class MetalSearcher {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let library: MTLLibrary
+    private let commandBufferDescriptor: MTLCommandBufferDescriptor
     private let clock = ContinuousClock()
     private var pipelineCache: [PipelineShape: MTLComputePipelineState] = [:]
 
@@ -89,7 +90,8 @@ final class MetalSearcher {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw MetalSearcherError.unavailable
         }
-        guard let queue = device.makeCommandQueue() else {
+        let queueDescriptor = MTLCommandQueueDescriptor()
+        guard let queue = device.makeCommandQueue(descriptor: queueDescriptor) else {
             throw MetalSearcherError.commandQueueCreationFailed
         }
         guard
@@ -101,7 +103,11 @@ final class MetalSearcher {
 
         self.device = device
         self.queue = queue
+        device.shouldMaximizeConcurrentCompilation = true
         self.library = try device.makeLibrary(source: source, options: nil)
+        let commandBufferDescriptor = MTLCommandBufferDescriptor()
+        commandBufferDescriptor.retainedReferences = false
+        self.commandBufferDescriptor = commandBufferDescriptor
     }
 
     func search(
@@ -311,14 +317,15 @@ final class MetalSearcher {
         globalSize: Int,
         dispatchConfiguration: DispatchConfiguration
     ) throws -> UInt64? {
-        resources.foundBuffer.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-        resources.resultBuffer.contents().storeBytes(of: UInt64(0), as: UInt64.self)
-
-        guard let commandBuffer = queue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeComputeCommandEncoder() else {
+        guard
+            let commandBuffer = queue.makeCommandBuffer(descriptor: commandBufferDescriptor),
+            let encoder = commandBuffer.makeComputeCommandEncoder()
+        else {
             throw MetalSearcherError.dispatchFailed("failed to create command encoder")
         }
 
+        resources.foundBuffer.contents().storeBytes(of: UInt32(0), as: UInt32.self)
+        resources.resultBuffer.contents().storeBytes(of: UInt64(0), as: UInt64.self)
         encoder.setComputePipelineState(resources.pipeline)
         encoder.setBuffer(resources.messageBuffer, offset: 0, index: 0)
         encoder.setBuffer(resources.stateBuffer, offset: 0, index: 1)
@@ -379,6 +386,7 @@ private extension MTLDevice {
             makeBuffer(bytes: rawBuffer.baseAddress!, length: rawBuffer.count, options: .storageModeShared)
         }
     }
+
 }
 
 private extension Duration {
