@@ -41,9 +41,21 @@ struct BenchmarkResult {
     }
 }
 
+struct SearchResult {
+    let counter: UInt64
+    let attempts: UInt64
+    let elapsed: TimeInterval
+
+    var averageRateMH: Double {
+        guard elapsed > 0 else { return 0 }
+        return Double(attempts) / elapsed / 1_000_000
+    }
+}
+
 final class MetalSearcher {
     private static let iterationsPerThread: UInt32 = 8
     private static let benchmarkDuration: Duration = .seconds(5)
+    private static let progressRefreshInterval: Duration = .milliseconds(100)
     private static let benchmarkPrecisionBits: UInt32 = 36
     private static let benchmarkTarget: [UInt32] = [0, 0, 0, 0, 0]
 
@@ -98,8 +110,9 @@ final class MetalSearcher {
         placeholderOffset: Int,
         start: UInt64,
         globalSize: Int,
-        quiet: Bool
-    ) throws -> UInt64 {
+        quiet: Bool,
+        progress: ((ProgressSnapshot, Int) -> Void)? = nil
+    ) throws -> SearchResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
             placeholderOffset: placeholderOffset
@@ -124,14 +137,16 @@ final class MetalSearcher {
                 globalSize: globalSize,
                 dispatchConfiguration: dispatchConfiguration
             ) {
-                return found
+                let elapsed = searchStarted.duration(to: clock.now).timeInterval
+                let attempts = found &- start &+ 1
+                return SearchResult(counter: found, attempts: attempts, elapsed: elapsed)
             }
 
             if !quiet {
                 let attempts = currentStart &+ dispatchConfiguration.candidatesPerDispatch &- start
                 let now = clock.now
                 let elapsedDuration = searchStarted.duration(to: now)
-                if lastTimestamp.duration(to: now) >= .seconds(1) {
+                if lastTimestamp.duration(to: now) >= Self.progressRefreshInterval {
                     let elapsed = elapsedDuration.timeInterval
                     let deltaAttempts = attempts &- lastAttempts
                     let deltaTime = lastTimestamp.duration(to: now).timeInterval
@@ -141,7 +156,7 @@ final class MetalSearcher {
                         lastRateMH: deltaTime > 0 ? Double(deltaAttempts) / deltaTime / 1_000_000 : 0,
                         averageRateMH: elapsed > 0 ? Double(attempts) / elapsed / 1_000_000 : 0
                     )
-                    printProgress(snapshot, precisionBits: precisionBits)
+                    progress?(snapshot, precisionBits)
                     lastTimestamp = now
                     lastAttempts = attempts
                 }
@@ -333,22 +348,6 @@ final class MetalSearcher {
         }
         return (words, prefix.count * 4)
     }
-
-    private func printProgress(_ snapshot: ProgressSnapshot, precisionBits: Int) {
-        let optimistic = 100.0 * (1.0 - Double(snapshot.attempts) / Double(pow(2.0, Double(precisionBits))))
-        let cdf = 100.0 * (1.0 - pow(1.0 - 1.0 / pow(2.0, Double(precisionBits)), Double(snapshot.attempts)))
-
-        print(
-            """
-            Attempts: \(snapshot.attempts)
-              Elapsed: \(formatDuration(snapshot.elapsed))
-              Last rate: \(formatDecimal(snapshot.lastRateMH)) MH/s
-              Avg rate:  \(formatDecimal(snapshot.averageRateMH)) MH/s
-              Optimistic remaining: \(formatDecimal(max(0, optimistic), fractionDigits: 6))%
-              Chance (CDF):         \(formatDecimal(cdf, fractionDigits: 6))%
-            """
-        )
-    }
 }
 
 private extension MTLDevice {
@@ -363,18 +362,6 @@ private extension MTLDevice {
             makeBuffer(bytes: rawBuffer.baseAddress!, length: rawBuffer.count, options: .storageModeShared)
         }
     }
-}
-
-private func formatDuration(_ interval: TimeInterval) -> String {
-    let totalSeconds = Int(interval)
-    let hours = totalSeconds / 3600
-    let minutes = (totalSeconds % 3600) / 60
-    let seconds = totalSeconds % 60
-    return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
-}
-
-private func formatDecimal(_ value: Double, fractionDigits: Int = 2) -> String {
-    value.formatted(.number.precision(.fractionLength(fractionDigits)))
 }
 
 private extension Duration {

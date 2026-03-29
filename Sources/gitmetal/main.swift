@@ -3,20 +3,23 @@ import Foundation
 private func runCLI() throws {
     let options = try CommandLineOptions.parse(arguments: Array(CommandLine.arguments.dropFirst()))
     let searcher = try MetalSearcher()
+    let ui = TerminalUI()
 
     if options.bench {
-        try runBenchmark(with: options, searcher: searcher)
+        try runBenchmark(with: options, searcher: searcher, ui: ui)
     } else {
-        try runSearch(with: options, searcher: searcher)
+        try runSearch(with: options, searcher: searcher, ui: ui)
     }
 }
 
-private func runBenchmark(with options: CommandLineOptions, searcher: MetalSearcher) throws {
+private func runBenchmark(with options: CommandLineOptions, searcher: MetalSearcher, ui: TerminalUI) throws {
     let input = try benchmarkInput()
 
-    print("Using device: \(searcher.deviceName())")
-    print("Benchmark target: synthetic 36-bit prefix")
-    print("Benchmark shape: \(input.source)")
+    ui.printBenchmarkHeader(
+        device: searcher.deviceName(),
+        shape: input.source,
+        globalSize: options.globalSize
+    )
 
     let result = try searcher.benchmark(
         objectWithHeader: input.prepared.searchObject,
@@ -24,12 +27,10 @@ private func runBenchmark(with options: CommandLineOptions, searcher: MetalSearc
         globalSize: options.globalSize
     )
 
-    print("Benchmark attempts: \(result.attempts)")
-    print("Benchmark elapsed: \(result.elapsed.formatted(.number.precision(.fractionLength(2)))) s")
-    print("Average throughput: \(result.averageMHPerSecond.formatted(.number.precision(.fractionLength(2)))) MH/s")
+    ui.printBenchmarkResult(result)
 }
 
-private func runSearch(with options: CommandLineOptions, searcher: MetalSearcher) throws {
+private func runSearch(with options: CommandLineOptions, searcher: MetalSearcher, ui: TerminalUI) throws {
     guard let prefix = options.prefix else {
         throw CLIError("Missing hex prefix")
     }
@@ -38,31 +39,45 @@ private func runSearch(with options: CommandLineOptions, searcher: MetalSearcher
     let prepared = try Git.prepareCommitterMutation(commitBody: commitBody)
 
     if !options.quiet {
-        print("Using device: \(searcher.deviceName())")
-        print("Searching for prefix \(prefix) from counter \(options.start)")
+        ui.printSearchHeader(
+            device: searcher.deviceName(),
+            prefix: prefix,
+            start: options.start,
+            globalSize: options.globalSize
+        )
     }
 
-    let counter = try searcher.search(
+    let result = try searcher.search(
         objectWithHeader: prepared.searchObject,
         prefix: prefix,
         placeholderOffset: prepared.placeholderOffset,
         start: options.start,
         globalSize: options.globalSize,
-        quiet: options.quiet
+        quiet: options.quiet,
+        progress: options.quiet ? nil : ui.printSearchProgress
     )
 
-    let counterHex = String(format: "%016llX", counter)
+    let counterHex = String(format: "%016llX", result.counter)
     let finalSHA = prepared.finalSHA1Hex(counterHex: counterHex)
-
-    print("Found matching suffix: \(counterHex)")
-    print("Final SHA-1: \(finalSHA)")
 
     if options.writeChanges {
         try Git.amendHead(preparedCommit: prepared, counterHex: counterHex)
         let head = try Git.currentHeadSHA()
-        print("Updated HEAD: \(head)")
+        ui.printSearchResult(
+            attempts: result.attempts,
+            elapsed: result.elapsed,
+            counterHex: counterHex,
+            finalSHA: finalSHA,
+            updatedHead: head
+        )
     } else {
-        print("Dry run only. Re-run with --write to amend HEAD.")
+        ui.printSearchResult(
+            attempts: result.attempts,
+            elapsed: result.elapsed,
+            counterHex: counterHex,
+            finalSHA: finalSHA,
+            updatedHead: nil
+        )
     }
 }
 
@@ -80,6 +95,6 @@ do {
     print(CommandLineOptions.usage)
     Foundation.exit(EXIT_SUCCESS)
 } catch {
-    fputs("error: \(error.localizedDescription)\n", stderr)
+    TerminalUI().printError(error.localizedDescription)
     Foundation.exit(EXIT_FAILURE)
 }
