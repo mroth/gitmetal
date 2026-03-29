@@ -42,17 +42,29 @@ struct BenchmarkResult {
 }
 
 final class MetalVanitySearcher {
-    private static let iterationsPerThread = 8
+    private static let iterationsPerThread: UInt32 = 8
     private static let benchmarkDuration: TimeInterval = 5
     private static let benchmarkPrecisionBits: UInt32 = 36
-    private static let benchmarkTarget: [UInt32] = [
-        0x00000000, 0, 0, 0, 0,
-    ]
+    private static let benchmarkTarget: [UInt32] = [0, 0, 0, 0, 0]
 
     private struct PipelineShape: Hashable {
         let chunkCount: UInt32
         let variantWordIndex: UInt32
         let variantByteOffset: UInt32
+    }
+
+    private struct SearchResources {
+        let pipeline: MTLComputePipelineState
+        let messageBuffer: MTLBuffer
+        let stateBuffer: MTLBuffer
+        let variantBytes: [UInt8]
+        let foundBuffer: MTLBuffer
+        let resultBuffer: MTLBuffer
+    }
+
+    private struct DispatchConfiguration {
+        let threadsPerThreadgroup: MTLSize
+        let candidatesPerDispatch: UInt64
     }
 
     private let device: MTLDevice
@@ -67,18 +79,16 @@ final class MetalVanitySearcher {
         guard let queue = device.makeCommandQueue() else {
             throw MetalSearcherError.commandQueueCreationFailed
         }
-
-        let sourceURL = Bundle.module.url(forResource: "SHA1PrefixSearch", withExtension: "metal")
         guard
-            let sourceURL,
+            let sourceURL = Bundle.module.url(forResource: "SHA1PrefixSearch", withExtension: "metal"),
             let source = try? String(contentsOf: sourceURL, encoding: .utf8)
         else {
             throw MetalSearcherError.shaderSourceMissing
         }
 
-        self.library = try device.makeLibrary(source: source, options: nil)
         self.device = device
         self.queue = queue
+        self.library = try device.makeLibrary(source: source, options: nil)
     }
 
     func search(
@@ -89,38 +99,15 @@ final class MetalVanitySearcher {
         globalSize: Int,
         quiet: Bool
     ) throws -> UInt64 {
-        let layout = prepareSHA1SearchLayout(data: objectWithHeader, placeholderOffset: placeholderOffset)
+        let resources = try makeSearchResources(
+            objectWithHeader: objectWithHeader,
+            placeholderOffset: placeholderOffset
+        )
+        let dispatchConfiguration = makeDispatchConfiguration(
+            pipeline: resources.pipeline,
+            globalSize: globalSize
+        )
         let (targetWords, precisionBits) = try makeTarget(prefix: prefix)
-        let shape = PipelineShape(
-            chunkCount: UInt32(layout.tailWords.count / 16),
-            variantWordIndex: UInt32(layout.variantWordIndex),
-            variantByteOffset: UInt32(layout.variantByteOffset)
-        )
-        let pipeline = try specializedPipeline(for: shape)
-
-        guard let messageBuffer = device.makeBuffer(copying: layout.tailWords) else {
-            throw MetalSearcherError.dispatchFailed("failed to allocate message buffer")
-        }
-        guard let stateBuffer = device.makeBuffer(copying: layout.prefixState) else {
-            throw MetalSearcherError.dispatchFailed("failed to allocate initial state buffer")
-        }
-        guard let foundBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
-            throw MetalSearcherError.dispatchFailed("failed to allocate result flag buffer")
-        }
-        guard let resultBuffer = device.makeBuffer(length: MemoryLayout<UInt64>.stride, options: .storageModeShared) else {
-            throw MetalSearcherError.dispatchFailed("failed to allocate result value buffer")
-        }
-
-        let threadsPerGroupWidth = min(
-            pipeline.maxTotalThreadsPerThreadgroup,
-            max(pipeline.threadExecutionWidth, pipeline.threadExecutionWidth * 8)
-        )
-        let threadsPerThreadgroup = MTLSize(
-            width: threadsPerGroupWidth,
-            height: 1,
-            depth: 1
-        )
-        let candidatesPerDispatch = UInt64(globalSize * Self.iterationsPerThread)
 
         var currentStart = start
         let searchStarted = CFAbsoluteTimeGetCurrent()
@@ -128,52 +115,19 @@ final class MetalVanitySearcher {
         var lastAttempts: UInt64 = 0
 
         while true {
-            foundBuffer.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-            resultBuffer.contents().storeBytes(of: UInt64(0), as: UInt64.self)
-
-            guard let commandBuffer = queue.makeCommandBuffer(),
-                  let encoder = commandBuffer.makeComputeCommandEncoder() else {
-                throw MetalSearcherError.dispatchFailed("failed to create command encoder")
-            }
-
-            encoder.setComputePipelineState(pipeline)
-            encoder.setBuffer(messageBuffer, offset: 0, index: 0)
-            encoder.setBuffer(stateBuffer, offset: 0, index: 1)
-
-            var precisionBitsValue = UInt32(precisionBits)
-            var startValue = currentStart
-            var threadsInGrid = UInt32(globalSize)
-
-            targetWords.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 2)
-            }
-            encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 3)
-            encoder.setBytes(&startValue, length: MemoryLayout<UInt64>.stride, index: 4)
-            encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 5)
-            layout.variantBytes.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 6)
-            }
-            encoder.setBuffer(foundBuffer, offset: 0, index: 7)
-            encoder.setBuffer(resultBuffer, offset: 0, index: 8)
-
-            let threads = MTLSize(width: globalSize, height: 1, depth: 1)
-            encoder.dispatchThreads(threads, threadsPerThreadgroup: threadsPerThreadgroup)
-            encoder.endEncoding()
-
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
-
-            if let error = commandBuffer.error {
-                throw MetalSearcherError.dispatchFailed(error.localizedDescription)
-            }
-
-            let found = foundBuffer.contents().load(as: UInt32.self)
-            if found != 0 {
-                return resultBuffer.contents().load(as: UInt64.self)
+            if let found = try runDispatch(
+                resources: resources,
+                targetWords: targetWords,
+                precisionBits: UInt32(precisionBits),
+                startValue: currentStart,
+                globalSize: globalSize,
+                dispatchConfiguration: dispatchConfiguration
+            ) {
+                return found
             }
 
             if !quiet {
-                let attempts = currentStart &+ candidatesPerDispatch &- start
+                let attempts = currentStart &+ dispatchConfiguration.candidatesPerDispatch &- start
                 let now = CFAbsoluteTimeGetCurrent()
                 if now - lastTimestamp >= 1.0 {
                     let elapsed = now - searchStarted
@@ -191,10 +145,10 @@ final class MetalVanitySearcher {
                 }
             }
 
-            if currentStart > UInt64.max - candidatesPerDispatch {
+            if currentStart > UInt64.max - dispatchConfiguration.candidatesPerDispatch {
                 throw MetalSearcherError.searchSpaceExhausted
             }
-            currentStart += candidatesPerDispatch
+            currentStart += dispatchConfiguration.candidatesPerDispatch
         }
     }
 
@@ -207,16 +161,10 @@ final class MetalVanitySearcher {
             objectWithHeader: objectWithHeader,
             placeholderOffset: placeholderOffset
         )
-        let threadsPerGroupWidth = min(
-            resources.pipeline.maxTotalThreadsPerThreadgroup,
-            max(resources.pipeline.threadExecutionWidth, resources.pipeline.threadExecutionWidth * 8)
+        let dispatchConfiguration = makeDispatchConfiguration(
+            pipeline: resources.pipeline,
+            globalSize: globalSize
         )
-        let threadsPerThreadgroup = MTLSize(
-            width: threadsPerGroupWidth,
-            height: 1,
-            depth: 1
-        )
-        let candidatesPerDispatch = UInt64(globalSize * Self.iterationsPerThread)
 
         let started = CFAbsoluteTimeGetCurrent()
         var currentStart: UInt64 = 0
@@ -224,28 +172,25 @@ final class MetalVanitySearcher {
 
         while CFAbsoluteTimeGetCurrent() - started < Self.benchmarkDuration {
             _ = try runDispatch(
-                pipeline: resources.pipeline,
-                threadsPerThreadgroup: threadsPerThreadgroup,
-                globalSize: globalSize,
-                messageBuffer: resources.messageBuffer,
-                stateBuffer: resources.stateBuffer,
+                resources: resources,
                 targetWords: Self.benchmarkTarget,
                 precisionBits: Self.benchmarkPrecisionBits,
                 startValue: currentStart,
-                variantBytes: resources.variantBytes,
-                foundBuffer: resources.foundBuffer,
-                resultBuffer: resources.resultBuffer
+                globalSize: globalSize,
+                dispatchConfiguration: dispatchConfiguration
             )
-            attempts &+= candidatesPerDispatch
+            attempts &+= dispatchConfiguration.candidatesPerDispatch
 
-            if currentStart > UInt64.max - candidatesPerDispatch {
+            if currentStart > UInt64.max - dispatchConfiguration.candidatesPerDispatch {
                 break
             }
-            currentStart &+= candidatesPerDispatch
+            currentStart &+= dispatchConfiguration.candidatesPerDispatch
         }
 
-        let elapsed = CFAbsoluteTimeGetCurrent() - started
-        return BenchmarkResult(attempts: attempts, elapsed: elapsed)
+        return BenchmarkResult(
+            attempts: attempts,
+            elapsed: CFAbsoluteTimeGetCurrent() - started
+        )
     }
 
     func deviceName() -> String {
@@ -255,14 +200,7 @@ final class MetalVanitySearcher {
     private func makeSearchResources(
         objectWithHeader: Data,
         placeholderOffset: Int
-    ) throws -> (
-        pipeline: MTLComputePipelineState,
-        messageBuffer: MTLBuffer,
-        stateBuffer: MTLBuffer,
-        variantBytes: [UInt8],
-        foundBuffer: MTLBuffer,
-        resultBuffer: MTLBuffer
-    ) {
+    ) throws -> SearchResources {
         let layout = prepareSHA1SearchLayout(data: objectWithHeader, placeholderOffset: placeholderOffset)
         let shape = PipelineShape(
             chunkCount: UInt32(layout.tailWords.count / 16),
@@ -284,13 +222,28 @@ final class MetalVanitySearcher {
             throw MetalSearcherError.dispatchFailed("failed to allocate result value buffer")
         }
 
-        return (
+        return SearchResources(
             pipeline: pipeline,
             messageBuffer: messageBuffer,
             stateBuffer: stateBuffer,
             variantBytes: layout.variantBytes,
             foundBuffer: foundBuffer,
             resultBuffer: resultBuffer
+        )
+    }
+
+    private func makeDispatchConfiguration(
+        pipeline: MTLComputePipelineState,
+        globalSize: Int
+    ) -> DispatchConfiguration {
+        let threadsPerGroupWidth = min(
+            pipeline.maxTotalThreadsPerThreadgroup,
+            max(pipeline.threadExecutionWidth, pipeline.threadExecutionWidth * 8)
+        )
+
+        return DispatchConfiguration(
+            threadsPerThreadgroup: MTLSize(width: threadsPerGroupWidth, height: 1, depth: 1),
+            candidatesPerDispatch: UInt64(globalSize) * UInt64(Self.iterationsPerThread)
         )
     }
 
@@ -303,7 +256,7 @@ final class MetalVanitySearcher {
         var chunkCount = shape.chunkCount
         var variantWordIndex = shape.variantWordIndex
         var variantByteOffset = shape.variantByteOffset
-        var iterationsPerThread = UInt32(Self.iterationsPerThread)
+        var iterationsPerThread = Self.iterationsPerThread
 
         constants.setConstantValue(&chunkCount, type: .uint, index: 0)
         constants.setConstantValue(&variantWordIndex, type: .uint, index: 1)
@@ -317,29 +270,24 @@ final class MetalVanitySearcher {
     }
 
     private func runDispatch(
-        pipeline: MTLComputePipelineState,
-        threadsPerThreadgroup: MTLSize,
-        globalSize: Int,
-        messageBuffer: MTLBuffer,
-        stateBuffer: MTLBuffer,
+        resources: SearchResources,
         targetWords: [UInt32],
         precisionBits: UInt32,
         startValue: UInt64,
-        variantBytes: [UInt8],
-        foundBuffer: MTLBuffer,
-        resultBuffer: MTLBuffer
+        globalSize: Int,
+        dispatchConfiguration: DispatchConfiguration
     ) throws -> UInt64? {
-        foundBuffer.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-        resultBuffer.contents().storeBytes(of: UInt64(0), as: UInt64.self)
+        resources.foundBuffer.contents().storeBytes(of: UInt32(0), as: UInt32.self)
+        resources.resultBuffer.contents().storeBytes(of: UInt64(0), as: UInt64.self)
 
         guard let commandBuffer = queue.makeCommandBuffer(),
               let encoder = commandBuffer.makeComputeCommandEncoder() else {
             throw MetalSearcherError.dispatchFailed("failed to create command encoder")
         }
 
-        encoder.setComputePipelineState(pipeline)
-        encoder.setBuffer(messageBuffer, offset: 0, index: 0)
-        encoder.setBuffer(stateBuffer, offset: 0, index: 1)
+        encoder.setComputePipelineState(resources.pipeline)
+        encoder.setBuffer(resources.messageBuffer, offset: 0, index: 0)
+        encoder.setBuffer(resources.stateBuffer, offset: 0, index: 1)
 
         var precisionBitsValue = precisionBits
         var dispatchStartValue = startValue
@@ -351,14 +299,14 @@ final class MetalVanitySearcher {
         encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 3)
         encoder.setBytes(&dispatchStartValue, length: MemoryLayout<UInt64>.stride, index: 4)
         encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 5)
-        variantBytes.withUnsafeBytes {
+        resources.variantBytes.withUnsafeBytes {
             encoder.setBytes($0.baseAddress!, length: $0.count, index: 6)
         }
-        encoder.setBuffer(foundBuffer, offset: 0, index: 7)
-        encoder.setBuffer(resultBuffer, offset: 0, index: 8)
+        encoder.setBuffer(resources.foundBuffer, offset: 0, index: 7)
+        encoder.setBuffer(resources.resultBuffer, offset: 0, index: 8)
 
         let threads = MTLSize(width: globalSize, height: 1, depth: 1)
-        encoder.dispatchThreads(threads, threadsPerThreadgroup: threadsPerThreadgroup)
+        encoder.dispatchThreads(threads, threadsPerThreadgroup: dispatchConfiguration.threadsPerThreadgroup)
         encoder.endEncoding()
 
         commandBuffer.commit()
@@ -368,8 +316,8 @@ final class MetalVanitySearcher {
             throw MetalSearcherError.dispatchFailed(error.localizedDescription)
         }
 
-        let found = foundBuffer.contents().load(as: UInt32.self)
-        return found != 0 ? resultBuffer.contents().load(as: UInt64.self) : nil
+        let found = resources.foundBuffer.contents().load(as: UInt32.self)
+        return found != 0 ? resources.resultBuffer.contents().load(as: UInt64.self) : nil
     }
 
     private func makeTarget(prefix: String) throws -> ([UInt32], Int) {
