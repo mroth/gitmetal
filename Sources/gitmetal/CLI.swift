@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 
+@main
 struct GitMetal: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "gitmetal",
@@ -88,6 +89,7 @@ struct GitMetal: ParsableCommand {
             throw CLIError("Missing hex prefix")
         }
 
+        let start = try parsedStart()
         let commitBody = try Git.extractHeadCommit()
         let prepared = try Git.prepareCommitterMutation(commitBody: commitBody)
 
@@ -95,7 +97,7 @@ struct GitMetal: ParsableCommand {
             ui.printSearchHeader(
                 device: searcher.deviceName(),
                 prefix: prefix,
-                start: try parsedStart(),
+                start: start,
                 globalSize: globalSize
             )
         }
@@ -104,9 +106,8 @@ struct GitMetal: ParsableCommand {
             objectWithHeader: prepared.searchObject,
             prefix: prefix,
             placeholderOffset: prepared.placeholderOffset,
-            start: try parsedStart(),
+            start: start,
             globalSize: globalSize,
-            quiet: quiet,
             progress: quiet ? nil : ui.printSearchProgress
         )
 

@@ -54,9 +54,8 @@ enum GitError: LocalizedError, Equatable {
 }
 
 enum Git {
-    private static var committerPattern: Regex<(Substring, Substring, Substring, Substring)> {
+    nonisolated(unsafe) private static let committerPattern =
         /(?m)^committer (.*?)(?: [0-9A-F]{16})? <(.*)> (.*)$/
-    }
 
     static func extractHeadCommit() throws -> Data {
         try runGit(["cat-file", "-p", "HEAD"])
@@ -165,10 +164,10 @@ enum Git {
             try process.run()
         }
 
-        process.waitUntilExit()
-
         let output = outputPipe.fileHandleForReading.readDataToEndOfFile()
         let error = errorPipe.fileHandleForReading.readDataToEndOfFile()
+
+        process.waitUntilExit()
 
         guard process.terminationStatus == 0 else {
             let message = String(decoding: error.isEmpty ? output : error, as: UTF8.self)

@@ -17,7 +17,8 @@ final class TerminalUI {
     private let output: FileHandle
     private let supportsANSI: Bool
     private let supportsDynamicUpdates: Bool
-    private var lastTransientLineCount = 0
+
+    private nonisolated(unsafe) var lastTransientLineCount = 0
 
     init(output: FileHandle = .standardOutput) {
         self.output = output
@@ -243,19 +244,7 @@ private func formatDecimal(_ value: Double, fractionDigits: Int = 2) -> String {
 }
 
 private func formatInteger(_ value: some BinaryInteger) -> String {
-    let digits = String(value)
-    let prefix = digits.hasPrefix("-") ? "-" : ""
-    let body = prefix.isEmpty ? digits : String(digits.dropFirst())
-
-    let groupedReversed = body.reversed().enumerated().reduce(into: "") { partial, element in
-        let (offset, character) = element
-        if offset != 0 && offset.isMultiple(of: 3) {
-            partial.append(",")
-        }
-        partial.append(character)
-    }
-
-    return prefix + String(groupedReversed.reversed())
+    Int64(value).formatted(.number.grouping(.automatic))
 }
 
 private func renderProgressBar(percentage: Double, width: Int) -> String {

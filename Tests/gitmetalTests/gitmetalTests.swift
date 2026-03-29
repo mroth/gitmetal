@@ -88,8 +88,7 @@ import Testing
         prefix: "0000",
         placeholderOffset: prepared.placeholderOffset,
         start: 0,
-        globalSize: 4096,
-        quiet: true
+        globalSize: 4096
     )
 
     let counterHex = String(format: "%016llX", result.counter)

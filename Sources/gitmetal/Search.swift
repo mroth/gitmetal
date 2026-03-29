@@ -116,7 +116,6 @@ final class MetalSearcher {
         placeholderOffset: Int,
         start: UInt64,
         globalSize: Int,
-        quiet: Bool,
         progress: ((ProgressSnapshot, Int) -> Void)? = nil
     ) throws -> SearchResult {
         let resources = try makeSearchResources(
@@ -148,7 +147,7 @@ final class MetalSearcher {
                 return SearchResult(counter: found, attempts: attempts, elapsed: elapsed)
             }
 
-            if !quiet {
+            if let progress {
                 let attempts = currentStart &+ dispatchConfiguration.candidatesPerDispatch &- start
                 let now = clock.now
                 let elapsedDuration = searchStarted.duration(to: now)
@@ -162,7 +161,7 @@ final class MetalSearcher {
                         lastRateMH: deltaTime > 0 ? Double(deltaAttempts) / deltaTime / 1_000_000 : 0,
                         averageRateMH: elapsed > 0 ? Double(attempts) / elapsed / 1_000_000 : 0
                     )
-                    progress?(snapshot, precisionBits)
+                    progress(snapshot, precisionBits)
                     lastTimestamp = now
                     lastAttempts = attempts
                 }
@@ -367,8 +366,13 @@ final class MetalSearcher {
         }
 
         let padded = prefix.padding(toLength: 40, withPad: "0", startingAt: 0)
-        let words = stride(from: 0, to: 40, by: 8).map { index in
-            UInt32(padded[padded.index(padded.startIndex, offsetBy: index)..<padded.index(padded.startIndex, offsetBy: index + 8)], radix: 16)!
+        let words = try stride(from: 0, to: 40, by: 8).map { index in
+            let start = padded.index(padded.startIndex, offsetBy: index)
+            let end = padded.index(start, offsetBy: 8)
+            guard let word = UInt32(padded[start..<end], radix: 16) else {
+                throw CLIError("Invalid hex in prefix")
+            }
+            return word
         }
         return (words, prefix.count * 4)
     }
@@ -376,13 +380,15 @@ final class MetalSearcher {
 
 private extension MTLDevice {
     func makeBuffer(copying data: Data) -> MTLBuffer? {
-        data.withUnsafeBytes { rawBuffer in
+        guard !data.isEmpty else { return nil }
+        return data.withUnsafeBytes { rawBuffer in
             makeBuffer(bytes: rawBuffer.baseAddress!, length: rawBuffer.count, options: .storageModeShared)
         }
     }
 
     func makeBuffer<T>(copying array: [T]) -> MTLBuffer? {
-        array.withUnsafeBytes { rawBuffer in
+        guard !array.isEmpty else { return nil }
+        return array.withUnsafeBytes { rawBuffer in
             makeBuffer(bytes: rawBuffer.baseAddress!, length: rawBuffer.count, options: .storageModeShared)
         }
     }
