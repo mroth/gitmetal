@@ -1,116 +1,154 @@
+import ArgumentParser
 import Foundation
 
-struct CommandLineOptions {
-    let prefix: String?
-    let start: UInt64
-    let globalSize: Int
-    let writeChanges: Bool
-    let quiet: Bool
-    let bench: Bool
+struct GitMetal: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "gitmetal",
+        abstract: "Search for SHA-1 vanity Git commit prefixes using Apple's Metal framework."
+    )
 
-    static let usage = """
-    Usage: gitmetal [--bench] [--start VALUE] [--global-size COUNT] [--write] [--quiet] [<hex-prefix>]
+    @Flag(help: "Run a fixed synthetic throughput benchmark.")
+    var bench = false
 
-      --bench              Run a fixed synthetic throughput benchmark
-      --start VALUE        Start counter (decimal, or hex with 0x prefix)
-      --global-size COUNT  Candidates per Metal dispatch (default: 1048576)
-      --write              Amend HEAD with the matching committer suffix
-      --quiet              Disable progress output
-      --help               Show this help
-    """
+    @Option(name: .shortAndLong, help: "Start counter (decimal, or hex with 0x prefix).")
+    var start = "0"
 
-    static func parse(arguments: [String]) throws -> CommandLineOptions {
-        var prefix: String?
-        var start: UInt64 = 0
-        var globalSize = 1 << 20
-        var writeChanges = false
-        var quiet = false
-        var bench = false
+    @Option(name: .shortAndLong, help: "Candidates per Metal dispatch.")
+    var globalSize = 1 << 20
 
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
+    @Flag(name: [.customLong("write"), .customShort("W")], help: "Amend HEAD with the matching committer suffix.")
+    var writeChanges = false
 
-            switch argument {
-            case "--help", "-h":
-                throw CLIExit.help
+    @Flag(name: .shortAndLong, help: "Disable progress output.")
+    var quiet = false
 
-            case "--write", "-W":
-                writeChanges = true
+    @Argument(help: "Hex prefix to search for.")
+    var prefix: String?
 
-            case "--quiet", "-q":
-                quiet = true
+    mutating func validate() throws {
+        _ = try parsedStart()
 
-            case "--bench":
-                bench = true
-
-            case "--start", "-s":
-                index += 1
-                guard index < arguments.count else {
-                    throw CLIError("Missing value for \(argument)")
-                }
-                start = try parseUInt64(arguments[index], flag: argument)
-
-            case "--global-size", "-g":
-                index += 1
-                guard index < arguments.count else {
-                    throw CLIError("Missing value for \(argument)")
-                }
-                guard let parsed = Int(arguments[index]), parsed > 0 else {
-                    throw CLIError("Invalid global size: \(arguments[index])")
-                }
-                globalSize = parsed
-
-            default:
-                if argument.hasPrefix("-") {
-                    throw CLIError("Unknown flag: \(argument)")
-                }
-                if prefix != nil {
-                    throw CLIError("Only one hex prefix can be provided")
-                }
-                prefix = argument
-            }
-
-            index += 1
+        guard globalSize > 0 else {
+            throw ValidationError("Global size must be a positive integer")
         }
 
         if bench {
             if writeChanges {
-                throw CLIError("--bench cannot be combined with --write")
+                throw ValidationError("--bench cannot be combined with --write")
             }
             if prefix != nil {
-                throw CLIError("--bench does not take a hex prefix")
+                throw ValidationError("--bench does not take a hex prefix")
             }
-        } else {
-            guard let prefix, !prefix.isEmpty else {
-                throw CLIExit.help
-            }
-
-            guard prefix.count <= 40, prefix.allSatisfy(\.isHexDigit) else {
-                throw CLIError("Prefix must be 1-40 hexadecimal characters")
-            }
+            return
         }
 
-        return CommandLineOptions(
-            prefix: prefix?.lowercased(),
-            start: start,
-            globalSize: globalSize,
-            writeChanges: writeChanges,
-            quiet: quiet,
-            bench: bench
-        )
+        guard let prefix, !prefix.isEmpty else {
+            throw ValidationError("Missing hex prefix")
+        }
+
+        guard prefix.count <= 40, prefix.allSatisfy(\.isHexDigit) else {
+            throw ValidationError("Prefix must be 1-40 hexadecimal characters")
+        }
     }
 
-    private static func parseUInt64(_ value: String, flag: String) throws -> UInt64 {
-        if value.hasPrefix("0x") || value.hasPrefix("0X") {
-            guard let parsed = UInt64(value.dropFirst(2), radix: 16) else {
-                throw CLIError("Invalid hex value for \(flag): \(value)")
+    mutating func run() throws {
+        let searcher = try MetalSearcher()
+        let ui = TerminalUI()
+
+        if bench {
+            try runBenchmark(with: searcher, ui: ui)
+        } else {
+            try runSearch(with: searcher, ui: ui)
+        }
+    }
+
+    private func runBenchmark(with searcher: MetalSearcher, ui: TerminalUI) throws {
+        let input = try benchmarkInput()
+
+        ui.printBenchmarkHeader(
+            device: searcher.deviceName(),
+            shape: input.source,
+            globalSize: globalSize
+        )
+
+        let result = try searcher.benchmark(
+            objectWithHeader: input.prepared.searchObject,
+            placeholderOffset: input.prepared.placeholderOffset,
+            globalSize: globalSize
+        )
+
+        ui.printBenchmarkResult(result)
+    }
+
+    private func runSearch(with searcher: MetalSearcher, ui: TerminalUI) throws {
+        guard let prefix else {
+            throw CLIError("Missing hex prefix")
+        }
+
+        let commitBody = try Git.extractHeadCommit()
+        let prepared = try Git.prepareCommitterMutation(commitBody: commitBody)
+
+        if !quiet {
+            ui.printSearchHeader(
+                device: searcher.deviceName(),
+                prefix: prefix,
+                start: try parsedStart(),
+                globalSize: globalSize
+            )
+        }
+
+        let result = try searcher.search(
+            objectWithHeader: prepared.searchObject,
+            prefix: prefix,
+            placeholderOffset: prepared.placeholderOffset,
+            start: try parsedStart(),
+            globalSize: globalSize,
+            quiet: quiet,
+            progress: quiet ? nil : ui.printSearchProgress
+        )
+
+        let counterHex = String(format: "%016llX", result.counter)
+        let finalSHA = prepared.finalSHA1Hex(counterHex: counterHex)
+
+        if writeChanges {
+            try Git.amendHead(preparedCommit: prepared, counterHex: counterHex)
+            let head = try Git.currentHeadSHA()
+            ui.printSearchResult(
+                attempts: result.attempts,
+                elapsed: result.elapsed,
+                counterHex: counterHex,
+                finalSHA: finalSHA,
+                updatedHead: head
+            )
+        } else {
+            ui.printSearchResult(
+                attempts: result.attempts,
+                elapsed: result.elapsed,
+                counterHex: counterHex,
+                finalSHA: finalSHA,
+                updatedHead: nil
+            )
+        }
+    }
+
+    private func benchmarkInput() throws -> (prepared: PreparedCommit, source: String) {
+        if let headPrepared = try? Git.prepareCommitterMutation(commitBody: Git.extractHeadCommit()) {
+            return (headPrepared, "HEAD commit shape")
+        }
+
+        return (try Git.makeBenchmarkCommit(), "synthetic fallback shape")
+    }
+
+    private func parsedStart() throws -> UInt64 {
+        if start.hasPrefix("0x") || start.hasPrefix("0X") {
+            guard let parsed = UInt64(start.dropFirst(2), radix: 16) else {
+                throw ValidationError("Invalid hex value for --start: \(start)")
             }
             return parsed
         }
 
-        guard let parsed = UInt64(value) else {
-            throw CLIError("Invalid integer value for \(flag): \(value)")
+        guard let parsed = UInt64(start) else {
+            throw ValidationError("Invalid integer value for --start: \(start)")
         }
         return parsed
     }
@@ -124,8 +162,4 @@ struct CLIError: LocalizedError {
     }
 
     var errorDescription: String? { message }
-}
-
-enum CLIExit: Error {
-    case help
 }

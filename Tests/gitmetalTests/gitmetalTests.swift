@@ -68,14 +68,14 @@ import Testing
 }
 
 @Test func cliParsesBenchWithoutPrefix() async throws {
-    let options = try CommandLineOptions.parse(arguments: ["--bench"])
+    let command = try #require(try GitMetal.parseAsRoot(["--bench"]) as? GitMetal)
 
-    #expect(options.bench)
-    #expect(options.prefix == nil)
+    #expect(command.bench)
+    #expect(command.prefix == nil)
 }
 
 @Test func cliRejectsBenchWithPrefix() async throws {
-    #expect(throws: CLIError.self) {
-        _ = try CommandLineOptions.parse(arguments: ["--bench", "deadbeef"])
+    #expect(throws: Error.self) {
+        _ = try GitMetal.parseAsRoot(["--bench", "deadbeef"])
     }
 }
