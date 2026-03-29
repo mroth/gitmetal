@@ -45,13 +45,14 @@ inline uint buildPatchedWord(
 
 kernel void sha1PrefixSearch(
     device const uint *messageWords [[buffer(0)]],
-    constant uint *target [[buffer(1)]],
-    constant uint &precisionBits [[buffer(2)]],
-    constant ulong &start [[buffer(3)]],
-    constant uint &threadsInGrid [[buffer(4)]],
-    constant uchar *variantBytes [[buffer(5)]],
-    device atomic_uint *found [[buffer(6)]],
-    device ulong *matchedValue [[buffer(7)]],
+    device const uint *initialState [[buffer(1)]],
+    constant uint *target [[buffer(2)]],
+    constant uint &precisionBits [[buffer(3)]],
+    constant ulong &start [[buffer(4)]],
+    constant uint &threadsInGrid [[buffer(5)]],
+    constant uchar *variantBytes [[buffer(6)]],
+    device atomic_uint *found [[buffer(7)]],
+    device ulong *matchedValue [[buffer(8)]],
     uint gid [[thread_position_in_grid]]
 ) {
     const uint fullWords = precisionBits / 32u;
@@ -64,11 +65,11 @@ kernel void sha1PrefixSearch(
 
         const ulong current = start + ulong(gid) + ulong(iteration) * ulong(threadsInGrid);
 
-        uint H0 = 0x67452301u;
-        uint H1 = 0xEFCDAB89u;
-        uint H2 = 0x98BADCFEu;
-        uint H3 = 0x10325476u;
-        uint H4 = 0xC3D2E1F0u;
+        uint H0 = initialState[0];
+        uint H1 = initialState[1];
+        uint H2 = initialState[2];
+        uint H3 = initialState[3];
+        uint H4 = initialState[4];
 
         #pragma unroll
         for (uint chunkIndex = 0; chunkIndex < kChunkCount; ++chunkIndex) {

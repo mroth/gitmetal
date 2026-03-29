@@ -74,18 +74,20 @@ final class MetalVanitySearcher {
         globalSize: Int,
         quiet: Bool
     ) throws -> UInt64 {
-        let messageWords = sha1PreprocessedWords(data: objectWithHeader)
-        let variantContext = placeholderVariantContext(data: objectWithHeader, placeholderOffset: placeholderOffset)
+        let layout = prepareSHA1SearchLayout(data: objectWithHeader, placeholderOffset: placeholderOffset)
         let (targetWords, precisionBits) = try makeTarget(prefix: prefix)
         let shape = PipelineShape(
-            chunkCount: UInt32(messageWords.count / 16),
-            variantWordIndex: UInt32(variantContext.wordIndex),
-            variantByteOffset: UInt32(variantContext.byteOffset)
+            chunkCount: UInt32(layout.tailWords.count / 16),
+            variantWordIndex: UInt32(layout.variantWordIndex),
+            variantByteOffset: UInt32(layout.variantByteOffset)
         )
         let pipeline = try specializedPipeline(for: shape)
 
-        guard let messageBuffer = device.makeBuffer(copying: messageWords) else {
+        guard let messageBuffer = device.makeBuffer(copying: layout.tailWords) else {
             throw MetalSearcherError.dispatchFailed("failed to allocate message buffer")
+        }
+        guard let stateBuffer = device.makeBuffer(copying: layout.prefixState) else {
+            throw MetalSearcherError.dispatchFailed("failed to allocate initial state buffer")
         }
         guard let foundBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
             throw MetalSearcherError.dispatchFailed("failed to allocate result flag buffer")
@@ -121,22 +123,23 @@ final class MetalVanitySearcher {
 
             encoder.setComputePipelineState(pipeline)
             encoder.setBuffer(messageBuffer, offset: 0, index: 0)
+            encoder.setBuffer(stateBuffer, offset: 0, index: 1)
 
             var precisionBitsValue = UInt32(precisionBits)
             var startValue = currentStart
             var threadsInGrid = UInt32(globalSize)
 
             targetWords.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 1)
+                encoder.setBytes($0.baseAddress!, length: $0.count, index: 2)
             }
-            encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 2)
-            encoder.setBytes(&startValue, length: MemoryLayout<UInt64>.stride, index: 3)
-            encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 4)
-            variantContext.bytes.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 5)
+            encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 3)
+            encoder.setBytes(&startValue, length: MemoryLayout<UInt64>.stride, index: 4)
+            encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 5)
+            layout.variantBytes.withUnsafeBytes {
+                encoder.setBytes($0.baseAddress!, length: $0.count, index: 6)
             }
-            encoder.setBuffer(foundBuffer, offset: 0, index: 6)
-            encoder.setBuffer(resultBuffer, offset: 0, index: 7)
+            encoder.setBuffer(foundBuffer, offset: 0, index: 7)
+            encoder.setBuffer(resultBuffer, offset: 0, index: 8)
 
             let threads = MTLSize(width: globalSize, height: 1, depth: 1)
             encoder.dispatchThreads(threads, threadsPerThreadgroup: threadsPerThreadgroup)

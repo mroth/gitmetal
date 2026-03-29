@@ -19,6 +19,13 @@ import Testing
     #expect(words[15] == 24)
 }
 
+@Test func sha1CompressMatchesKnownDigestState() async throws {
+    let words = sha1PreprocessedWords(data: Data("abc".utf8))
+    let state = sha1Compress(words: words)
+
+    #expect(state == [0xA9993E36, 0x4706816A, 0xBA3E2571, 0x7850C26C, 0x9CD0D89D])
+}
+
 @Test func prepareCommitterMutationInsertsPlaceholder() async throws {
     let commit = Data(
         """
