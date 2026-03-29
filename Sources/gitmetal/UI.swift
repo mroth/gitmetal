@@ -226,6 +226,11 @@ final class TerminalUI {
 }
 
 private func formatDuration(_ interval: TimeInterval) -> String {
+    if interval < 1 {
+        let milliseconds = max(1, Int((interval * 1_000).rounded()))
+        return "\(milliseconds) ms"
+    }
+
     let totalSeconds = Int(interval)
     let hours = totalSeconds / 3600
     let minutes = (totalSeconds % 3600) / 60
