@@ -54,8 +54,11 @@ final class TerminalUI {
     }
 
     func printSearchProgress(_ snapshot: ProgressSnapshot, precisionBits: Int) {
-        let optimisticRemaining = max(0, 100.0 * (1.0 - Double(snapshot.attempts) / pow(2.0, Double(precisionBits))))
-        let cdf = 100.0 * (1.0 - pow(1.0 - 1.0 / pow(2.0, Double(precisionBits)), Double(snapshot.attempts)))
+        let optimisticRemaining = max(
+            0, 100.0 * (1.0 - Double(snapshot.attempts) / pow(2.0, Double(precisionBits))))
+        let cdf =
+            100.0
+            * (1.0 - pow(1.0 - 1.0 / pow(2.0, Double(precisionBits)), Double(snapshot.attempts)))
 
         if supportsDynamicUpdates {
             renderTransientBlock([
@@ -65,15 +68,16 @@ final class TerminalUI {
                 row("avg rate", formatDecimal(snapshot.averageRateMH) + " MH/s"),
                 row("last rate", formatDecimal(snapshot.lastRateMH) + " MH/s"),
                 meterRow("chance", percentage: cdf, barColor: .yellow),
-                meterRow("remaining", percentage: optimisticRemaining, barColor: .graphite, valueColor: .steel),
+                meterRow(
+                    "remaining", percentage: optimisticRemaining, barColor: .graphite,
+                    valueColor: .steel),
             ])
         } else {
             writeLine(
-                "[search] " +
-                "\(formatInteger(snapshot.attempts)) tries | " +
-                "\(formatDuration(snapshot.elapsed)) | " +
-                "\(formatDecimal(snapshot.averageRateMH)) MH/s avg | " +
-                "\(formatDecimal(cdf, fractionDigits: 1))% chance"
+                "[search] " + "\(formatInteger(snapshot.attempts)) tries | "
+                    + "\(formatDuration(snapshot.elapsed)) | "
+                    + "\(formatDecimal(snapshot.averageRateMH)) MH/s avg | "
+                    + "\(formatDecimal(cdf, fractionDigits: 1))% chance"
             )
         }
     }
@@ -88,10 +92,9 @@ final class TerminalUI {
             ])
         } else {
             writeLine(
-                "[benchmark] " +
-                "\(formatInteger(snapshot.attempts)) tries | " +
-                "\(formatDuration(snapshot.elapsed)) | " +
-                "\(formatDecimal(completion, fractionDigits: 1))% complete"
+                "[benchmark] " + "\(formatInteger(snapshot.attempts)) tries | "
+                    + "\(formatDuration(snapshot.elapsed)) | "
+                    + "\(formatDecimal(completion, fractionDigits: 1))% complete"
             )
         }
     }
@@ -111,7 +114,8 @@ final class TerminalUI {
         elapsed: TimeInterval,
         counterHex: String,
         finalSHA: String,
-        updatedHead: String?
+        updatedHead: String?,
+        rerunHint: String? = nil
     ) {
         clearTransientBlock()
 
@@ -127,8 +131,10 @@ final class TerminalUI {
             lines.append(row("head", updatedHead))
             lines.append(row("result", "amended HEAD", valueColor: .green))
         } else {
-            lines.append(row("result", "dry run", valueColor: .yellow))
-            lines.append(row("hint", "re-run with --write to amend HEAD", valueColor: .magenta))
+            lines.append(row("result", "dry run", valueColor: .steel))
+            if let rerunHint {
+                lines.append(row("hint", rerunHint, valueColor: .yellow))
+            }
         }
 
         writeBlock(lines)
@@ -162,8 +168,10 @@ final class TerminalUI {
     }
 
     private func row(_ label: String, _ value: String, valueColor: ANSI? = nil) -> String {
-        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
-        let renderedValue = valueColor.map { colorize(value, [.bold, $0]) } ?? colorize(value, [.bold])
+        let renderedLabel = colorize(
+            label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
+        let renderedValue =
+            valueColor.map { colorize(value, [.bold, $0]) } ?? colorize(value, [.bold])
         return "  \(renderedLabel) \(renderedValue)"
     }
 
@@ -173,7 +181,8 @@ final class TerminalUI {
         barColor: ANSI,
         valueColor: ANSI? = nil
     ) -> String {
-        let renderedLabel = colorize(label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
+        let renderedLabel = colorize(
+            label.padding(toLength: 10, withPad: " ", startingAt: 0), [.dim, .steel])
         let bar = colorize(renderProgressBar(percentage: percentage, width: 24), [.bold, barColor])
         let percentageText = colorize(
             formatDecimal(percentage, fractionDigits: 1) + "%",

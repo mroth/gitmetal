@@ -16,7 +16,9 @@ struct GitMetal: ParsableCommand {
     @Option(name: .shortAndLong, help: "Candidates per Metal dispatch.")
     var globalSize = 1 << 20
 
-    @Flag(name: [.customLong("write"), .customShort("W")], help: "Amend HEAD with the matching committer suffix.")
+    @Flag(
+        name: [.customLong("write"), .customShort("W")],
+        help: "Amend HEAD with the matching committer suffix.")
     var writeChanges = false
 
     @Flag(name: .shortAndLong, help: "Disable progress output.")
@@ -127,13 +129,15 @@ struct GitMetal: ParsableCommand {
                 elapsed: result.elapsed,
                 counterHex: counterHex,
                 finalSHA: finalSHA,
-                updatedHead: nil
+                updatedHead: nil,
+                rerunHint: "use --start 0x\(counterHex) --write \(prefix) to amend HEAD"
             )
         }
     }
 
     private func benchmarkInput() throws -> (prepared: PreparedCommit, source: String) {
-        if let headPrepared = try? Git.prepareCommitterMutation(commitBody: Git.extractHeadCommit()) {
+        if let headPrepared = try? Git.prepareCommitterMutation(commitBody: Git.extractHeadCommit())
+        {
             return (headPrepared, "HEAD commit shape")
         }
 
