@@ -1,15 +1,17 @@
 import Foundation
 
 struct CommandLineOptions {
-    let prefix: String
+    let prefix: String?
     let start: UInt64
     let globalSize: Int
     let writeChanges: Bool
     let quiet: Bool
+    let bench: Bool
 
     static let usage = """
-    Usage: gitmetal [--start VALUE] [--global-size COUNT] [--write] [--quiet] <hex-prefix>
+    Usage: gitmetal [--bench] [--start VALUE] [--global-size COUNT] [--write] [--quiet] [<hex-prefix>]
 
+      --bench              Run a fixed synthetic throughput benchmark
       --start VALUE        Start counter (decimal, or hex with 0x prefix)
       --global-size COUNT  Candidates per Metal dispatch (default: 1048576)
       --write              Amend HEAD with the matching committer suffix
@@ -23,6 +25,7 @@ struct CommandLineOptions {
         var globalSize = 1 << 20
         var writeChanges = false
         var quiet = false
+        var bench = false
 
         var index = 0
         while index < arguments.count {
@@ -37,6 +40,9 @@ struct CommandLineOptions {
 
             case "--quiet", "-q":
                 quiet = true
+
+            case "--bench":
+                bench = true
 
             case "--start", "-s":
                 index += 1
@@ -68,20 +74,30 @@ struct CommandLineOptions {
             index += 1
         }
 
-        guard let prefix, !prefix.isEmpty else {
-            throw CLIExit.help
-        }
+        if bench {
+            if writeChanges {
+                throw CLIError("--bench cannot be combined with --write")
+            }
+            if prefix != nil {
+                throw CLIError("--bench does not take a hex prefix")
+            }
+        } else {
+            guard let prefix, !prefix.isEmpty else {
+                throw CLIExit.help
+            }
 
-        guard prefix.count <= 40, prefix.allSatisfy(\.isHexDigit) else {
-            throw CLIError("Prefix must be 1-40 hexadecimal characters")
+            guard prefix.count <= 40, prefix.allSatisfy(\.isHexDigit) else {
+                throw CLIError("Prefix must be 1-40 hexadecimal characters")
+            }
         }
 
         return CommandLineOptions(
-            prefix: prefix.lowercased(),
+            prefix: prefix?.lowercased(),
             start: start,
             globalSize: globalSize,
             writeChanges: writeChanges,
-            quiet: quiet
+            quiet: quiet,
+            bench: bench
         )
     }
 

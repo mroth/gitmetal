@@ -109,6 +109,21 @@ enum GitCommitTool {
         )
     }
 
+    static func makeBenchmarkCommit() throws -> PreparedCommit {
+        let benchmarkBody = Data(
+            """
+            tree 1111111111111111111111111111111111111111
+            parent 2222222222222222222222222222222222222222
+            author Benchmark User <bench@example.com> 1711670400 +0000
+            committer Benchmark User <bench@example.com> 1711670400 +0000
+
+            bench
+            """.utf8
+        )
+
+        return try prepareCommitterMutation(commitBody: benchmarkBody)
+    }
+
     static func amendHead(preparedCommit: PreparedCommit, counterHex: String) throws {
         let environment: [String: String] = [
             "GIT_COMMITTER_NAME": "\(preparedCommit.committerName) \(counterHex)",

@@ -66,3 +66,16 @@ import Testing
         _ = try GitCommitTool.prepareCommitterMutation(commitBody: commit)
     }
 }
+
+@Test func cliParsesBenchWithoutPrefix() async throws {
+    let options = try CommandLineOptions.parse(arguments: ["--bench"])
+
+    #expect(options.bench)
+    #expect(options.prefix == nil)
+}
+
+@Test func cliRejectsBenchWithPrefix() async throws {
+    #expect(throws: CLIError.self) {
+        _ = try CommandLineOptions.parse(arguments: ["--bench", "deadbeef"])
+    }
+}
