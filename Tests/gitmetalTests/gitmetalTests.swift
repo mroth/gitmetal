@@ -79,3 +79,19 @@ import Testing
         _ = try GitMetal.parseAsRoot(["--bench", "deadbeef"])
     }
 }
+
+@Test func metalSearchReturnsActualMatchingPrefix() async throws {
+    let prepared = try Git.makeBenchmarkCommit()
+    let searcher = try MetalSearcher()
+    let result = try searcher.search(
+        objectWithHeader: prepared.searchObject,
+        prefix: "0000",
+        placeholderOffset: prepared.placeholderOffset,
+        start: 0,
+        globalSize: 4096,
+        quiet: true
+    )
+
+    let counterHex = String(format: "%016llX", result.counter)
+    #expect(prepared.finalSHA1Hex(counterHex: counterHex).hasPrefix("0000"))
+}

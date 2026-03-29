@@ -35,7 +35,7 @@ inline uint buildPatchedWord(
 
 #define SHA1_STEP(FUNC, K, WORD) \
     { \
-        const uint temp = rotate(A, 5u) + FUNC + E + K + WORD; \
+        const uint temp = rotate(A, 5u) + (FUNC) + E + (K) + (WORD); \
         E = D; \
         D = C; \
         C = rotate(B, 30u); \
