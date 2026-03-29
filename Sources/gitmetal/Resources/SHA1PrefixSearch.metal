@@ -7,11 +7,15 @@ constant uchar kHexDigits[16] = {
     '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
 };
 
+constant uint kChunkCount [[function_constant(0)]];
+constant uint kVariantWordIndex [[function_constant(1)]];
+constant uint kVariantByteOffset [[function_constant(2)]];
+constant uint kIterationsPerThread [[function_constant(3)]];
+
 inline uint buildPatchedWord(
     constant uchar *variantBytes,
     ulong current,
-    uint localWord,
-    uint variantByteOffset
+    uint localWord
 ) {
     const uint byteBase = localWord * 4u;
     uint result = 0u;
@@ -19,8 +23,8 @@ inline uint buildPatchedWord(
     for (uint i = 0; i < 4; ++i) {
         const uint absoluteByte = byteBase + i;
         uchar byte = variantBytes[absoluteByte];
-        if (absoluteByte >= variantByteOffset && absoluteByte < variantByteOffset + 16u) {
-            const uint nibbleIndex = absoluteByte - variantByteOffset;
+        if (absoluteByte >= kVariantByteOffset && absoluteByte < kVariantByteOffset + 16u) {
+            const uint nibbleIndex = absoluteByte - kVariantByteOffset;
             byte = kHexDigits[(current >> (60u - nibbleIndex * 4u)) & 0xFu];
         }
         result = (result << 8u) | uint(byte);
@@ -41,24 +45,19 @@ inline uint buildPatchedWord(
 
 kernel void sha1PrefixSearch(
     device const uint *messageWords [[buffer(0)]],
-    constant uint &messageWordCount [[buffer(1)]],
-    constant uint *target [[buffer(2)]],
-    constant uint &precisionBits [[buffer(3)]],
-    constant uint &variantWordIndex [[buffer(4)]],
-    constant uint &variantByteOffset [[buffer(5)]],
-    constant ulong &start [[buffer(6)]],
-    constant uint &threadsInGrid [[buffer(7)]],
-    constant uint &iterationsPerThread [[buffer(8)]],
-    constant uchar *variantBytes [[buffer(9)]],
-    device atomic_uint *found [[buffer(10)]],
-    device ulong *matchedValue [[buffer(11)]],
+    constant uint *target [[buffer(1)]],
+    constant uint &precisionBits [[buffer(2)]],
+    constant ulong &start [[buffer(3)]],
+    constant uint &threadsInGrid [[buffer(4)]],
+    constant uchar *variantBytes [[buffer(5)]],
+    device atomic_uint *found [[buffer(6)]],
+    device ulong *matchedValue [[buffer(7)]],
     uint gid [[thread_position_in_grid]]
 ) {
-    const uint chunkCount = messageWordCount / 16u;
     const uint fullWords = precisionBits / 32u;
     const uint remainder = precisionBits & 31u;
 
-    for (uint iteration = 0; iteration < iterationsPerThread; ++iteration) {
+    for (uint iteration = 0; iteration < kIterationsPerThread; ++iteration) {
         if (atomic_load_explicit(found, memory_order_relaxed) != 0u) {
             return;
         }
@@ -71,7 +70,8 @@ kernel void sha1PrefixSearch(
         uint H3 = 0x10325476u;
         uint H4 = 0xC3D2E1F0u;
 
-        for (uint chunkIndex = 0; chunkIndex < chunkCount; ++chunkIndex) {
+        #pragma unroll
+        for (uint chunkIndex = 0; chunkIndex < kChunkCount; ++chunkIndex) {
             uint W[16];
             const uint chunkBase = chunkIndex * 16u;
             #pragma unroll
@@ -79,8 +79,8 @@ kernel void sha1PrefixSearch(
                 W[t] = messageWords[chunkBase + t];
             }
 
-            if (chunkBase <= variantWordIndex + 4u && variantWordIndex <= chunkBase + 15u) {
-                const int firstLocalWord = int(variantWordIndex) - int(chunkBase);
+            if (chunkBase <= kVariantWordIndex + 4u && kVariantWordIndex <= chunkBase + 15u) {
+                const int firstLocalWord = int(kVariantWordIndex) - int(chunkBase);
                 #pragma unroll
                 for (uint patchedWord = 0; patchedWord < 5; ++patchedWord) {
                     const int localWord = firstLocalWord + int(patchedWord);
@@ -88,8 +88,7 @@ kernel void sha1PrefixSearch(
                         W[localWord] = buildPatchedWord(
                             variantBytes,
                             current,
-                            patchedWord,
-                            variantByteOffset
+                            patchedWord
                         );
                     }
                 }

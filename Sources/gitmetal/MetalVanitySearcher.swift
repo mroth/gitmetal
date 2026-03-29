@@ -34,9 +34,16 @@ struct ProgressSnapshot {
 final class MetalVanitySearcher {
     private static let iterationsPerThread = 8
 
+    private struct PipelineShape: Hashable {
+        let chunkCount: UInt32
+        let variantWordIndex: UInt32
+        let variantByteOffset: UInt32
+    }
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLComputePipelineState
+    private let library: MTLLibrary
+    private var pipelineCache: [PipelineShape: MTLComputePipelineState] = [:]
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -54,9 +61,7 @@ final class MetalVanitySearcher {
             throw MetalSearcherError.shaderSourceMissing
         }
 
-        let library = try device.makeLibrary(source: source, options: nil)
-        let function = library.makeFunction(name: "sha1PrefixSearch")!
-        self.pipeline = try device.makeComputePipelineState(function: function)
+        self.library = try device.makeLibrary(source: source, options: nil)
         self.device = device
         self.queue = queue
     }
@@ -72,6 +77,12 @@ final class MetalVanitySearcher {
         let messageWords = sha1PreprocessedWords(data: objectWithHeader)
         let variantContext = placeholderVariantContext(data: objectWithHeader, placeholderOffset: placeholderOffset)
         let (targetWords, precisionBits) = try makeTarget(prefix: prefix)
+        let shape = PipelineShape(
+            chunkCount: UInt32(messageWords.count / 16),
+            variantWordIndex: UInt32(variantContext.wordIndex),
+            variantByteOffset: UInt32(variantContext.byteOffset)
+        )
+        let pipeline = try specializedPipeline(for: shape)
 
         guard let messageBuffer = device.makeBuffer(copying: messageWords) else {
             throw MetalSearcherError.dispatchFailed("failed to allocate message buffer")
@@ -111,29 +122,21 @@ final class MetalVanitySearcher {
             encoder.setComputePipelineState(pipeline)
             encoder.setBuffer(messageBuffer, offset: 0, index: 0)
 
-            var messageWordCount = UInt32(messageWords.count)
             var precisionBitsValue = UInt32(precisionBits)
-            var variantWordIndex = UInt32(variantContext.wordIndex)
-            var variantByteOffset = UInt32(variantContext.byteOffset)
             var startValue = currentStart
             var threadsInGrid = UInt32(globalSize)
-            var iterationsPerThread = UInt32(Self.iterationsPerThread)
 
-            encoder.setBytes(&messageWordCount, length: MemoryLayout<UInt32>.stride, index: 1)
             targetWords.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 2)
+                encoder.setBytes($0.baseAddress!, length: $0.count, index: 1)
             }
-            encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 3)
-            encoder.setBytes(&variantWordIndex, length: MemoryLayout<UInt32>.stride, index: 4)
-            encoder.setBytes(&variantByteOffset, length: MemoryLayout<UInt32>.stride, index: 5)
-            encoder.setBytes(&startValue, length: MemoryLayout<UInt64>.stride, index: 6)
-            encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 7)
-            encoder.setBytes(&iterationsPerThread, length: MemoryLayout<UInt32>.stride, index: 8)
+            encoder.setBytes(&precisionBitsValue, length: MemoryLayout<UInt32>.stride, index: 2)
+            encoder.setBytes(&startValue, length: MemoryLayout<UInt64>.stride, index: 3)
+            encoder.setBytes(&threadsInGrid, length: MemoryLayout<UInt32>.stride, index: 4)
             variantContext.bytes.withUnsafeBytes {
-                encoder.setBytes($0.baseAddress!, length: $0.count, index: 9)
+                encoder.setBytes($0.baseAddress!, length: $0.count, index: 5)
             }
-            encoder.setBuffer(foundBuffer, offset: 0, index: 10)
-            encoder.setBuffer(resultBuffer, offset: 0, index: 11)
+            encoder.setBuffer(foundBuffer, offset: 0, index: 6)
+            encoder.setBuffer(resultBuffer, offset: 0, index: 7)
 
             let threads = MTLSize(width: globalSize, height: 1, depth: 1)
             encoder.dispatchThreads(threads, threadsPerThreadgroup: threadsPerThreadgroup)
@@ -179,6 +182,28 @@ final class MetalVanitySearcher {
 
     func deviceName() -> String {
         device.name
+    }
+
+    private func specializedPipeline(for shape: PipelineShape) throws -> MTLComputePipelineState {
+        if let cached = pipelineCache[shape] {
+            return cached
+        }
+
+        let constants = MTLFunctionConstantValues()
+        var chunkCount = shape.chunkCount
+        var variantWordIndex = shape.variantWordIndex
+        var variantByteOffset = shape.variantByteOffset
+        var iterationsPerThread = UInt32(Self.iterationsPerThread)
+
+        constants.setConstantValue(&chunkCount, type: .uint, index: 0)
+        constants.setConstantValue(&variantWordIndex, type: .uint, index: 1)
+        constants.setConstantValue(&variantByteOffset, type: .uint, index: 2)
+        constants.setConstantValue(&iterationsPerThread, type: .uint, index: 3)
+
+        let function = try library.makeFunction(name: "sha1PrefixSearch", constantValues: constants)
+        let pipeline = try device.makeComputePipelineState(function: function)
+        pipelineCache[shape] = pipeline
+        return pipeline
     }
 
     private func makeTarget(prefix: String) throws -> ([UInt32], Int) {
