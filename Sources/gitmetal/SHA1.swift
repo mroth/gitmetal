@@ -1,5 +1,7 @@
 import Foundation
 
+// CryptoKit handles whole-object SHA-1 for final verification, but the GPU search path needs
+// padded words plus an intermediate compression state that CryptoKit does not expose.
 let sha1InitialState: [UInt32] = [
     0x67452301,
     0xEFCDAB89,

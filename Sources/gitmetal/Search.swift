@@ -43,7 +43,7 @@ struct BenchmarkResult {
 
 final class MetalSearcher {
     private static let iterationsPerThread: UInt32 = 8
-    private static let benchmarkDuration: TimeInterval = 5
+    private static let benchmarkDuration: Duration = .seconds(5)
     private static let benchmarkPrecisionBits: UInt32 = 36
     private static let benchmarkTarget: [UInt32] = [0, 0, 0, 0, 0]
 
@@ -70,6 +70,7 @@ final class MetalSearcher {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let library: MTLLibrary
+    private let clock = ContinuousClock()
     private var pipelineCache: [PipelineShape: MTLComputePipelineState] = [:]
 
     init() throws {
@@ -110,7 +111,7 @@ final class MetalSearcher {
         let (targetWords, precisionBits) = try makeTarget(prefix: prefix)
 
         var currentStart = start
-        let searchStarted = CFAbsoluteTimeGetCurrent()
+        let searchStarted = clock.now
         var lastTimestamp = searchStarted
         var lastAttempts: UInt64 = 0
 
@@ -128,11 +129,12 @@ final class MetalSearcher {
 
             if !quiet {
                 let attempts = currentStart &+ dispatchConfiguration.candidatesPerDispatch &- start
-                let now = CFAbsoluteTimeGetCurrent()
-                if now - lastTimestamp >= 1.0 {
-                    let elapsed = now - searchStarted
+                let now = clock.now
+                let elapsedDuration = searchStarted.duration(to: now)
+                if lastTimestamp.duration(to: now) >= .seconds(1) {
+                    let elapsed = elapsedDuration.timeInterval
                     let deltaAttempts = attempts &- lastAttempts
-                    let deltaTime = now - lastTimestamp
+                    let deltaTime = lastTimestamp.duration(to: now).timeInterval
                     let snapshot = ProgressSnapshot(
                         attempts: attempts,
                         elapsed: elapsed,
@@ -166,11 +168,11 @@ final class MetalSearcher {
             globalSize: globalSize
         )
 
-        let started = CFAbsoluteTimeGetCurrent()
+        let started = clock.now
         var currentStart: UInt64 = 0
         var attempts: UInt64 = 0
 
-        while CFAbsoluteTimeGetCurrent() - started < Self.benchmarkDuration {
+        while started.duration(to: clock.now) < Self.benchmarkDuration {
             _ = try runDispatch(
                 resources: resources,
                 targetWords: Self.benchmarkTarget,
@@ -189,7 +191,7 @@ final class MetalSearcher {
 
         return BenchmarkResult(
             attempts: attempts,
-            elapsed: CFAbsoluteTimeGetCurrent() - started
+            elapsed: started.duration(to: clock.now).timeInterval
         )
     }
 
@@ -340,10 +342,10 @@ final class MetalSearcher {
             """
             Attempts: \(snapshot.attempts)
               Elapsed: \(formatDuration(snapshot.elapsed))
-              Last rate: \(String(format: "%.2f", snapshot.lastRateMH)) MH/s
-              Avg rate:  \(String(format: "%.2f", snapshot.averageRateMH)) MH/s
-              Optimistic remaining: \(String(format: "%.6f", max(0, optimistic)))%
-              Chance (CDF):         \(String(format: "%.6f", cdf))%
+              Last rate: \(formatDecimal(snapshot.lastRateMH)) MH/s
+              Avg rate:  \(formatDecimal(snapshot.averageRateMH)) MH/s
+              Optimistic remaining: \(formatDecimal(max(0, optimistic), fractionDigits: 6))%
+              Chance (CDF):         \(formatDecimal(cdf, fractionDigits: 6))%
             """
         )
     }
@@ -369,4 +371,15 @@ private func formatDuration(_ interval: TimeInterval) -> String {
     let minutes = (totalSeconds % 3600) / 60
     let seconds = totalSeconds % 60
     return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+private func formatDecimal(_ value: Double, fractionDigits: Int = 2) -> String {
+    value.formatted(.number.precision(.fractionLength(fractionDigits)))
+}
+
+private extension Duration {
+    var timeInterval: TimeInterval {
+        let components = self.components
+        return Double(components.seconds) + (Double(components.attoseconds) / 1_000_000_000_000_000_000)
+    }
 }

@@ -54,6 +54,10 @@ enum GitError: LocalizedError, Equatable {
 }
 
 enum Git {
+    private static var committerPattern: Regex<(Substring, Substring, Substring, Substring)> {
+        /(?m)^committer (.*?)(?: [0-9A-F]{16})? <(.*)> (.*)$/
+    }
+
     static func extractHeadCommit() throws -> Data {
         try runGit(["cat-file", "-p", "HEAD"])
     }
@@ -67,28 +71,18 @@ enum Git {
             throw GitError.signedCommitUnsupported
         }
 
-        let pattern = try NSRegularExpression(
-            pattern: #"^committer (.*?)(?: [0-9A-F]{16})? <(.*)> (.*)$"#,
-            options: [.anchorsMatchLines]
-        )
-
-        let fullRange = NSRange(commitString.startIndex..<commitString.endIndex, in: commitString)
-        guard let match = pattern.firstMatch(in: commitString, options: [], range: fullRange) else {
+        guard let match = commitString.firstMatch(of: committerPattern) else {
             throw GitError.missingCommitter
         }
 
-        guard
-            let nameRange = Range(match.range(at: 1), in: commitString),
-            let emailRange = Range(match.range(at: 2), in: commitString),
-            let dateRange = Range(match.range(at: 3), in: commitString),
-            let fullMatchRange = Range(match.range(at: 0), in: commitString)
-        else {
+        let (fullMatch, rawName, rawEmail, rawDate) = match.output
+        let fullMatchRange = match.range
+        let committerName = String(rawName)
+        let committerEmail = String(rawEmail)
+        let committerDate = String(rawDate)
+        guard !fullMatch.isEmpty else {
             throw GitError.invalidCommitterLine(commitString)
         }
-
-        let committerName = String(commitString[nameRange])
-        let committerEmail = String(commitString[emailRange])
-        let committerDate = String(commitString[dateRange])
         let replacement = "committer \(committerName) FFFFFFFFFFFFFFFF <\(committerEmail)> \(committerDate)"
 
         let before = String(commitString[..<fullMatchRange.lowerBound])
@@ -149,7 +143,7 @@ enum Git {
         environment: [String: String] = [:]
     ) throws -> Data {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.executableURL = URL(filePath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
 
         var mergedEnvironment = ProcessInfo.processInfo.environment

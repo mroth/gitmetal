@@ -25,8 +25,8 @@ private func runBenchmark(with options: CommandLineOptions, searcher: MetalSearc
     )
 
     print("Benchmark attempts: \(result.attempts)")
-    print("Benchmark elapsed: \(String(format: "%.2f", result.elapsed)) s")
-    print("Average throughput: \(String(format: "%.2f", result.averageMHPerSecond)) MH/s")
+    print("Benchmark elapsed: \(result.elapsed.formatted(.number.precision(.fractionLength(2)))) s")
+    print("Average throughput: \(result.averageMHPerSecond.formatted(.number.precision(.fractionLength(2)))) MH/s")
 }
 
 private func runSearch(with options: CommandLineOptions, searcher: MetalSearcher) throws {
