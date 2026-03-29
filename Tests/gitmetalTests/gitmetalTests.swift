@@ -1,0 +1,61 @@
+import Foundation
+import Testing
+@testable import gitmetal
+
+@Test func sha1PreprocessingPadsToSingleBlock() async throws {
+    let data = Data("abc".utf8)
+    let preprocessed = sha1Preprocess(data: data)
+
+    #expect(preprocessed.count == 64)
+    #expect(preprocessed.prefix(3) == Data("abc".utf8))
+    #expect(preprocessed[3] == 0x80)
+}
+
+@Test func sha1PreprocessedWordsMatchExpectedEndianLayout() async throws {
+    let words = sha1PreprocessedWords(data: Data("abc".utf8))
+
+    #expect(words.count == 16)
+    #expect(words[0] == 0x61626380)
+    #expect(words[15] == 24)
+}
+
+@Test func prepareCommitterMutationInsertsPlaceholder() async throws {
+    let commit = Data(
+        """
+        tree 1111111111111111111111111111111111111111
+        parent 2222222222222222222222222222222222222222
+        author Jane Doe <jane@example.com> 1711670400 +0000
+        committer Jane Doe <jane@example.com> 1711670400 +0000
+
+        Test commit
+        """.utf8
+    )
+
+    let prepared = try GitCommitTool.prepareCommitterMutation(commitBody: commit)
+    let objectString = String(decoding: prepared.searchObject, as: UTF8.self)
+
+    #expect(objectString.contains("committer Jane Doe FFFFFFFFFFFFFFFF <jane@example.com> 1711670400 +0000"))
+
+    let finalized = prepared.finalizedObject(counterHex: "00000000000000AF")
+    let finalizedString = String(decoding: finalized, as: UTF8.self)
+    #expect(finalizedString.contains("committer Jane Doe 00000000000000AF <jane@example.com> 1711670400 +0000"))
+}
+
+@Test func signedCommitsAreRejected() async throws {
+    let commit = Data(
+        """
+        tree 1111111111111111111111111111111111111111
+        author Jane Doe <jane@example.com> 1711670400 +0000
+        committer Jane Doe <jane@example.com> 1711670400 +0000
+        gpgsig -----BEGIN SSH SIGNATURE-----
+         abc123
+         -----END SSH SIGNATURE-----
+
+        Signed commit
+        """.utf8
+    )
+
+    #expect(throws: GitCommitError.signedCommitUnsupported) {
+        _ = try GitCommitTool.prepareCommitterMutation(commitBody: commit)
+    }
+}
