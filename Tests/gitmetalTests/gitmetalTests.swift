@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import Testing
 @testable import gitmetal
 
@@ -80,7 +81,8 @@ import Testing
     }
 }
 
-@Test func metalSearchReturnsActualMatchingPrefix() async throws {
+@Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Metal GPU required"))
+func metalSearchReturnsActualMatchingPrefix() async throws {
     let prepared = try Git.makeBenchmarkCommit()
     let searcher = try MetalSearcher()
     let result = try searcher.search(
