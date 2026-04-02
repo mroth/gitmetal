@@ -44,7 +44,7 @@ import Testing
 
     #expect(objectString.contains("committer Jane Doe FFFFFFFFFFFFFFFF <jane@example.com> 1711670400 +0000"))
 
-    let finalized = prepared.finalizedObject(counterHex: "00000000000000AF")
+    let finalized = prepared.finalizedObject(counter: 0xAF)
     let finalizedString = String(decoding: finalized, as: UTF8.self)
     #expect(finalizedString.contains("committer Jane Doe 00000000000000AF <jane@example.com> 1711670400 +0000"))
 }
@@ -81,6 +81,28 @@ import Testing
     }
 }
 
+@Test func prepareWhitespaceMutationAlignsProperly() async throws {
+    let commit = Data(
+        """
+        tree 1111111111111111111111111111111111111111
+        parent 2222222222222222222222222222222222222222
+        author Jane Doe <jane@example.com> 1711670400 +0000
+        committer Jane Doe <jane@example.com> 1711670400 +0000
+
+        Test commit
+        """.utf8
+    )
+
+    let prepared = try Git.prepareWhitespaceMutation(commitBody: commit)
+
+    // Placeholder should be 48 bytes from the end
+    #expect(prepared.placeholderByteCount == 48)
+    #expect(prepared.searchObject.count - prepared.placeholderOffset == 48)
+
+    // Placeholder offset should be on a 64-byte boundary within the SHA-1 input
+    #expect(prepared.placeholderOffset % 64 == 0)
+}
+
 @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Metal GPU required"))
 func metalSearchReturnsActualMatchingPrefix() async throws {
     let prepared = try Git.makeBenchmarkCommit()
@@ -93,6 +115,7 @@ func metalSearchReturnsActualMatchingPrefix() async throws {
         globalSize: 4096
     )
 
-    let counterHex = String(format: "%016llX", result.counter)
-    #expect(prepared.finalSHA1Hex(counterHex: counterHex).hasPrefix("0000"))
+    #expect(prepared.finalSHA1Hex(counter: result.counter).hasPrefix("0000"))
 }
+
+

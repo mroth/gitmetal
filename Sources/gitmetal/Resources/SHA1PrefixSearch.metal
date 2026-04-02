@@ -11,6 +11,8 @@ constant uint kChunkCount [[function_constant(0)]];
 constant uint kVariantWordIndex [[function_constant(1)]];
 constant uint kVariantByteOffset [[function_constant(2)]];
 constant uint kIterationsPerThread [[function_constant(3)]];
+constant uint kVariantByteCount [[function_constant(4)]];
+constant uint kVariantEncoding [[function_constant(5)]]; // 0 = hex, 1 = whitespace
 
 inline uint buildPatchedWord(
     constant uchar *variantBytes,
@@ -23,9 +25,15 @@ inline uint buildPatchedWord(
     for (uint i = 0; i < 4; ++i) {
         const uint absoluteByte = byteBase + i;
         uchar byte = variantBytes[absoluteByte];
-        if (absoluteByte >= kVariantByteOffset && absoluteByte < kVariantByteOffset + 16u) {
-            const uint nibbleIndex = absoluteByte - kVariantByteOffset;
-            byte = kHexDigits[(current >> (60u - nibbleIndex * 4u)) & 0xFu];
+        if (absoluteByte >= kVariantByteOffset && absoluteByte < kVariantByteOffset + kVariantByteCount) {
+            const uint bitIndex = absoluteByte - kVariantByteOffset;
+            if (kVariantEncoding == 0u) {
+                // Hex: 4 bits per byte, 16 bytes = 64 bits
+                byte = kHexDigits[(current >> (60u - bitIndex * 4u)) & 0xFu];
+            } else {
+                // Whitespace: 1 bit per byte, space=0 tab=1
+                byte = ((current >> (47u - bitIndex)) & 1u) ? '\t' : ' ';
+            }
         }
         result = (result << 8u) | uint(byte);
     }
@@ -80,10 +88,11 @@ kernel void sha1PrefixSearch(
                 W[t] = messageWords[chunkBase + t];
             }
 
-            if (chunkBase <= kVariantWordIndex + 4u && kVariantWordIndex <= chunkBase + 15u) {
+            const uint kVariantWordCount = (kVariantByteOffset + kVariantByteCount + 3u) / 4u;
+            if (chunkBase <= kVariantWordIndex + kVariantWordCount - 1u && kVariantWordIndex <= chunkBase + 15u) {
                 const int firstLocalWord = int(kVariantWordIndex) - int(chunkBase);
                 #pragma unroll
-                for (uint patchedWord = 0; patchedWord < 5; ++patchedWord) {
+                for (uint patchedWord = 0; patchedWord < kVariantWordCount; ++patchedWord) {
                     const int localWord = firstLocalWord + int(patchedWord);
                     if (localWord >= 0 && localWord < 16) {
                         W[localWord] = buildPatchedWord(

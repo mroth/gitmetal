@@ -1,6 +1,11 @@
 import Foundation
 import Metal
 
+enum VariantEncoding: UInt32 {
+    case hex = 0         // 4 bits per byte, 16 bytes = 64-bit search space
+    case whitespace = 1  // 1 bit per byte, 48 bytes = 48-bit search space
+}
+
 enum MetalSearcherError: LocalizedError {
     case unavailable
     case shaderSourceMissing
@@ -72,6 +77,8 @@ final class MetalSearcher {
         let chunkCount: UInt32
         let variantWordIndex: UInt32
         let variantByteOffset: UInt32
+        let variantByteCount: UInt32
+        let variantEncoding: VariantEncoding
     }
 
     private struct SearchResources {
@@ -125,11 +132,13 @@ final class MetalSearcher {
         placeholderOffset: Int,
         start: UInt64,
         globalSize: Int,
+        encoding: VariantEncoding = .hex,
         progress: ((ProgressSnapshot, Int) -> Void)? = nil
     ) throws -> SearchResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
-            placeholderOffset: placeholderOffset
+            placeholderOffset: placeholderOffset,
+            encoding: encoding
         )
         let dispatchConfiguration = makeDispatchConfiguration(
             pipeline: resources.pipeline,
@@ -186,11 +195,13 @@ final class MetalSearcher {
         objectWithHeader: Data,
         placeholderOffset: Int,
         globalSize: Int,
+        encoding: VariantEncoding = .hex,
         progress: ((ProgressSnapshot, Double) -> Void)? = nil
     ) throws -> BenchmarkResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
-            placeholderOffset: placeholderOffset
+            placeholderOffset: placeholderOffset,
+            encoding: encoding
         )
         let dispatchConfiguration = makeDispatchConfiguration(
             pipeline: resources.pipeline,
@@ -246,13 +257,20 @@ final class MetalSearcher {
 
     private func makeSearchResources(
         objectWithHeader: Data,
-        placeholderOffset: Int
+        placeholderOffset: Int,
+        encoding: VariantEncoding = .hex
     ) throws -> SearchResources {
-        let layout = prepareSHA1SearchLayout(data: objectWithHeader, placeholderOffset: placeholderOffset)
+        let layout = prepareSHA1SearchLayout(
+            data: objectWithHeader,
+            placeholderOffset: placeholderOffset,
+            placeholderByteCount: encoding == .hex ? 16 : 48
+        )
         let shape = PipelineShape(
             chunkCount: UInt32(layout.tailWords.count / 16),
             variantWordIndex: UInt32(layout.variantWordIndex),
-            variantByteOffset: UInt32(layout.variantByteOffset)
+            variantByteOffset: UInt32(layout.variantByteOffset),
+            variantByteCount: UInt32(layout.variantByteCount),
+            variantEncoding: encoding
         )
         let pipeline = try specializedPipeline(for: shape)
 
@@ -304,11 +322,15 @@ final class MetalSearcher {
         var variantWordIndex = shape.variantWordIndex
         var variantByteOffset = shape.variantByteOffset
         var iterationsPerThread = Self.iterationsPerThread
+        var variantByteCount = shape.variantByteCount
+        var variantEncoding = shape.variantEncoding.rawValue
 
         constants.setConstantValue(&chunkCount, type: .uint, index: 0)
         constants.setConstantValue(&variantWordIndex, type: .uint, index: 1)
         constants.setConstantValue(&variantByteOffset, type: .uint, index: 2)
         constants.setConstantValue(&iterationsPerThread, type: .uint, index: 3)
+        constants.setConstantValue(&variantByteCount, type: .uint, index: 4)
+        constants.setConstantValue(&variantEncoding, type: .uint, index: 5)
 
         let function = try library.makeFunction(name: "sha1PrefixSearch", constantValues: constants)
         let pipeline = try device.makeComputePipelineState(function: function)

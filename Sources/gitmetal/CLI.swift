@@ -1,6 +1,8 @@
 import ArgumentParser
 import Foundation
 
+extension Git.MutationStrategy: ExpressibleByArgument {}
+
 @main
 struct GitMetal: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -18,9 +20,12 @@ struct GitMetal: ParsableCommand {
     @Option(name: .shortAndLong, help: "Candidates per Metal dispatch.")
     var globalSize = 1 << 20
 
+    @Option(help: "Mutation strategy: committer (name suffix) or whitespace (trailing whitespace).")
+    var strategy: Git.MutationStrategy = .committer
+
     @Flag(
         name: [.customLong("write"), .customShort("W")],
-        help: "Amend HEAD with the matching committer suffix.")
+        help: "Amend HEAD with the matching result.")
     var writeChanges = false
 
     @Flag(name: .shortAndLong, help: "Disable progress output.")
@@ -79,6 +84,7 @@ struct GitMetal: ParsableCommand {
             objectWithHeader: input.prepared.searchObject,
             placeholderOffset: input.prepared.placeholderOffset,
             globalSize: globalSize,
+            encoding: strategy.encoding,
             progress: quiet ? nil : ui.printBenchmarkProgress
         )
 
@@ -92,7 +98,7 @@ struct GitMetal: ParsableCommand {
 
         let start = try parsedStart()
         let commitBody = try Git.extractHeadCommit()
-        let prepared = try Git.prepareCommitterMutation(commitBody: commitBody)
+        let prepared = try strategy.prepare(commitBody: commitBody)
 
         if !quiet {
             ui.printSearchHeader(
@@ -109,19 +115,19 @@ struct GitMetal: ParsableCommand {
             placeholderOffset: prepared.placeholderOffset,
             start: start,
             globalSize: globalSize,
+            encoding: strategy.encoding,
             progress: quiet ? nil : ui.printSearchProgress
         )
 
-        let counterHex = String(format: "%016llX", result.counter)
-        let finalSHA = prepared.finalSHA1Hex(counterHex: counterHex)
+        let finalSHA = prepared.finalSHA1Hex(counter: result.counter)
 
         if writeChanges {
-            try Git.amendHead(preparedCommit: prepared, counterHex: counterHex)
+            try prepared.applyToHead(counter: result.counter)
             let head = try Git.currentHeadSHA()
             ui.printSearchResult(
                 attempts: result.attempts,
                 elapsed: result.elapsed,
-                counterHex: counterHex,
+                counterHex: String(format: "%016llX", result.counter),
                 finalSHA: finalSHA,
                 updatedHead: head
             )
@@ -129,21 +135,20 @@ struct GitMetal: ParsableCommand {
             ui.printSearchResult(
                 attempts: result.attempts,
                 elapsed: result.elapsed,
-                counterHex: counterHex,
+                counterHex: String(format: "%016llX", result.counter),
                 finalSHA: finalSHA,
                 updatedHead: nil,
-                rerunHint: "use --start 0x\(counterHex) --write \(prefix) to amend HEAD"
+                rerunHint: "use --start 0x\(String(format: "%llX", result.counter)) --write \(prefix) to amend HEAD"
             )
         }
     }
 
     private func benchmarkInput() throws -> (prepared: PreparedCommit, source: String) {
-        if let headPrepared = try? Git.prepareCommitterMutation(commitBody: Git.extractHeadCommit())
-        {
+        if let commitBody = try? Git.extractHeadCommit(),
+           let headPrepared = try? strategy.prepare(commitBody: commitBody) {
             return (headPrepared, "HEAD commit shape")
         }
-
-        return (try Git.makeBenchmarkCommit(), "synthetic fallback shape")
+        return (try Git.makeBenchmarkCommit(strategy: strategy), "synthetic fallback shape")
     }
 
     private func parsedStart() throws -> UInt64 {

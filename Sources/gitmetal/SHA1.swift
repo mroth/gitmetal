@@ -15,6 +15,7 @@ struct SHA1SearchLayout {
     let tailWords: [UInt32]
     let variantWordIndex: Int
     let variantByteOffset: Int
+    let variantByteCount: Int
     let variantBytes: [UInt8]
 }
 
@@ -51,14 +52,16 @@ func sha1PreprocessedWords(data: Data) -> [UInt32] {
     }
 }
 
-func placeholderVariantContext(data: Data, placeholderOffset: Int) -> (wordIndex: Int, byteOffset: Int, bytes: [UInt8]) {
+func placeholderVariantContext(data: Data, placeholderOffset: Int, placeholderByteCount: Int) -> (wordIndex: Int, byteOffset: Int, bytes: [UInt8]) {
     let preprocessed = sha1Preprocess(data: data)
     let alignedOffset = placeholderOffset & ~0x3
-    let end = alignedOffset + 20
+    let byteOffset = placeholderOffset & 0x3
+    let windowSize = ((byteOffset + placeholderByteCount + 3) / 4) * 4
+    let end = alignedOffset + windowSize
     precondition(end <= preprocessed.count, "Placeholder window must fit within preprocessed SHA-1 data")
 
     let bytes = Array(preprocessed[alignedOffset..<end])
-    return (alignedOffset / 4, placeholderOffset & 0x3, bytes)
+    return (alignedOffset / 4, byteOffset, bytes)
 }
 
 func sha1Compress(words: [UInt32], initialState: [UInt32] = sha1InitialState) -> [UInt32] {
@@ -123,9 +126,9 @@ func sha1Compress(words: [UInt32], initialState: [UInt32] = sha1InitialState) ->
     return state
 }
 
-func prepareSHA1SearchLayout(data: Data, placeholderOffset: Int) -> SHA1SearchLayout {
+func prepareSHA1SearchLayout(data: Data, placeholderOffset: Int, placeholderByteCount: Int = 16) -> SHA1SearchLayout {
     let words = sha1PreprocessedWords(data: data)
-    let variantContext = placeholderVariantContext(data: data, placeholderOffset: placeholderOffset)
+    let variantContext = placeholderVariantContext(data: data, placeholderOffset: placeholderOffset, placeholderByteCount: placeholderByteCount)
     let firstVariantChunk = variantContext.wordIndex / 16
     let prefixWordCount = firstVariantChunk * 16
     let prefixState = prefixWordCount > 0 ? sha1Compress(words: Array(words.prefix(prefixWordCount))) : sha1InitialState
@@ -136,6 +139,7 @@ func prepareSHA1SearchLayout(data: Data, placeholderOffset: Int) -> SHA1SearchLa
         tailWords: tailWords,
         variantWordIndex: variantContext.wordIndex - prefixWordCount,
         variantByteOffset: variantContext.byteOffset,
+        variantByteCount: placeholderByteCount,
         variantBytes: variantContext.bytes
     )
 }

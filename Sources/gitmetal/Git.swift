@@ -6,27 +6,49 @@ struct PreparedCommit {
     let searchObject: Data
     let headerLength: Int
     let placeholderOffset: Int
+    let placeholderByteCount: Int
     let committerName: String
     let committerEmail: String
     let committerDate: String
 
-    func finalizedObject(counterHex: String) -> Data {
-        precondition(counterHex.utf8.count == 16, "Counter must be 16 hex characters")
+    func finalizedObject(counter: UInt64) -> Data {
+        var object = searchObject
+        let range = placeholderOffset..<(placeholderOffset + placeholderByteCount)
 
-        var finalObject = searchObject
-        let start = placeholderOffset
-        let end = start + 16
-        finalObject.replaceSubrange(start..<end, with: counterHex.utf8)
-        return finalObject
+        if placeholderByteCount == 16 {
+            let hex = String(format: "%016llX", counter)
+            object.replaceSubrange(range, with: hex.utf8)
+        } else {
+            var whitespace = [UInt8](repeating: 0x20, count: placeholderByteCount)
+            for i in 0..<placeholderByteCount {
+                if (counter >> (placeholderByteCount - 1 - i)) & 1 != 0 {
+                    whitespace[i] = 0x09
+                }
+            }
+            object.replaceSubrange(range, with: whitespace)
+        }
+
+        return object
     }
 
-    func finalizedBody(counterHex: String) -> Data {
-        let object = finalizedObject(counterHex: counterHex)
-        return Data(object.dropFirst(headerLength))
+    func finalizedBody(counter: UInt64) -> Data {
+        Data(finalizedObject(counter: counter).dropFirst(headerLength))
     }
 
-    func finalSHA1Hex(counterHex: String) -> String {
-        sha1Hex(of: finalizedObject(counterHex: counterHex))
+    func finalSHA1Hex(counter: UInt64) -> String {
+        sha1Hex(of: finalizedObject(counter: counter))
+    }
+
+    func applyToHead(counter: UInt64) throws {
+        if placeholderByteCount == 16 {
+            let counterHex = String(format: "%016llX", counter)
+            try Git.amendHead(preparedCommit: self, counterHex: counterHex)
+        } else {
+            let bodyData = finalizedBody(counter: counter)
+            let shaOutput = try Git.runGitCommand(["hash-object", "-t", "commit", "-w", "--stdin"], input: bodyData)
+            let sha = String(decoding: shaOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try Git.runGitCommand(["update-ref", "HEAD", sha])
+        }
     }
 }
 
@@ -58,7 +80,7 @@ enum Git {
         /(?m)^committer (.*?)(?: [0-9A-F]{16})? <(.*)> (.*)$/
 
     static func extractHeadCommit() throws -> Data {
-        try runGit(["cat-file", "-p", "HEAD"])
+        try runGitCommand(["cat-file", "-p", "HEAD"])
     }
 
     static func prepareCommitterMutation(commitBody: Data) throws -> PreparedCommit {
@@ -96,25 +118,110 @@ enum Git {
             searchObject: header + mutatedBody,
             headerLength: header.count,
             placeholderOffset: placeholderOffset,
+            placeholderByteCount: 16,
             committerName: committerName,
             committerEmail: committerEmail,
             committerDate: committerDate
         )
     }
 
-    static func makeBenchmarkCommit() throws -> PreparedCommit {
+    static func prepareWhitespaceMutation(commitBody: Data) throws -> PreparedCommit {
+        guard let commitString = String(data: commitBody, encoding: .utf8) else {
+            throw GitError.notUTF8
+        }
+
+        if commitString.contains("\ngpgsig ") {
+            throw GitError.signedCommitUnsupported
+        }
+
+        guard let match = commitString.firstMatch(of: committerPattern) else {
+            throw GitError.missingCommitter
+        }
+        let (_, rawName, rawEmail, rawDate) = match.output
+        let committerName = String(rawName)
+        let committerEmail = String(rawEmail)
+        let committerDate = String(rawDate)
+
+        // Strip trailing whitespace from the message body.
+        let trimmedBody = commitString.replacingOccurrences(
+            of: "\\s+$", with: "", options: .regularExpression)
+
+        // Build the git object with padding so the 48-byte placeholder starts at a
+        // 64-byte boundary. This ensures the GPU only hashes the final SHA-1 block.
+        //
+        // Layout: [header][trimmed body]\n[space padding][48 placeholder bytes]
+        //
+        // The header length depends on the body length, and the body length depends
+        // on the padding, which depends on the header length. Iterate to converge.
+        let placeholderCount = 48
+        let placeholder = String(repeating: " ", count: placeholderCount)
+        let baseBody = trimmedBody + "\n"
+        let baseBodyCount = baseBody.utf8.count
+
+        var paddingCount = 0
+        for _ in 0..<3 {
+            let bodyCount = baseBodyCount + paddingCount + placeholderCount
+            let headerCount = commitHeader(length: bodyCount).count
+            let totalBeforePlaceholder = headerCount + baseBodyCount + paddingCount
+            let needed = (64 - (totalBeforePlaceholder % 64)) % 64
+            paddingCount = needed
+        }
+
+        let mutatedBodyString = baseBody + String(repeating: " ", count: paddingCount) + placeholder
+        let mutatedBody = Data(mutatedBodyString.utf8)
+        let header = commitHeader(length: mutatedBody.count)
+        let searchObject = header + mutatedBody
+        let placeholderOffset = searchObject.count - placeholderCount
+
+        return PreparedCommit(
+            originalBody: commitBody,
+            searchObject: searchObject,
+            headerLength: header.count,
+            placeholderOffset: placeholderOffset,
+            placeholderByteCount: 48,
+            committerName: committerName,
+            committerEmail: committerEmail,
+            committerDate: committerDate
+        )
+    }
+
+    enum MutationStrategy: String, CaseIterable {
+        case committer
+        case whitespace
+
+        var encoding: VariantEncoding {
+            switch self {
+            case .committer: .hex
+            case .whitespace: .whitespace
+            }
+        }
+
+        func prepare(commitBody: Data) throws -> PreparedCommit {
+            switch self {
+            case .committer: try Git.prepareCommitterMutation(commitBody: commitBody)
+            case .whitespace: try Git.prepareWhitespaceMutation(commitBody: commitBody)
+            }
+        }
+    }
+
+    static func makeBenchmarkCommit(strategy: MutationStrategy = .committer) throws -> PreparedCommit {
         let benchmarkBody = Data(
             """
             tree 1111111111111111111111111111111111111111
             parent 2222222222222222222222222222222222222222
-            author Benchmark User <bench@example.com> 1711670400 +0000
-            committer Benchmark User <bench@example.com> 1711670400 +0000
+            author Jane Doe <jane@example.com> 1711670400 +0000
+            committer Jane Doe <jane@example.com> 1711670400 +0000
 
-            bench
+            benchmark commit
             """.utf8
         )
 
-        return try prepareCommitterMutation(commitBody: benchmarkBody)
+        switch strategy {
+        case .committer:
+            return try prepareCommitterMutation(commitBody: benchmarkBody)
+        case .whitespace:
+            return try prepareWhitespaceMutation(commitBody: benchmarkBody)
+        }
     }
 
     static func amendHead(preparedCommit: PreparedCommit, counterHex: String) throws {
@@ -124,19 +231,19 @@ enum Git {
             "GIT_COMMITTER_DATE": preparedCommit.committerDate,
         ]
 
-        _ = try runGit(
+        _ = try runGitCommand(
             ["-c", "commit.gpgsign=false", "commit", "--amend", "--allow-empty", "--no-edit"],
             environment: environment
         )
     }
 
     static func currentHeadSHA() throws -> String {
-        let data = try runGit(["rev-parse", "HEAD"])
+        let data = try runGitCommand(["rev-parse", "HEAD"])
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @discardableResult
-    private static func runGit(
+    static func runGitCommand(
         _ arguments: [String],
         input: Data? = nil,
         environment: [String: String] = [:]
