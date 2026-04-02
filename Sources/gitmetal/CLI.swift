@@ -5,7 +5,8 @@ import Foundation
 struct GitMetal: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "gitmetal",
-        abstract: "Search for SHA-1 vanity Git commit prefixes using Apple's Metal framework."
+        abstract: "Search for SHA-1 vanity Git commit prefixes using Apple's Metal framework.",
+        version: appVersion
     )
 
     @Flag(help: "Run a fixed synthetic throughput benchmark.")

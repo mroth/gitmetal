@@ -1,0 +1,30 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Select Xcode 26.4
+        run: sudo xcode-select -s /Applications/Xcode_26.4.app
+      - name: Test
+        run: swift test
+      - name: Stamp version
+        run: echo 'let appVersion = "${{ github.ref_name }}"' > Sources/gitmetal/Version.swift
+      - name: Build release binary
+        run: swift build -c release
+      - name: Package tarball
+        run: tar -czf gitmetal-${{ github.ref_name }}.tgz -C .build/release gitmetal
+      - name: Create GitHub Release
+        run: gh release create ${{ github.ref_name }} gitmetal-${{ github.ref_name }}.tgz --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
