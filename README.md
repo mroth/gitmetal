@@ -4,18 +4,26 @@ Wickedly fast brute forcing of vanity git commit SHAs on Apple Silicon using Met
 
 ## Demo
 
-<!-- ![demo recording](./docs/demo/demo.gif) -->
 <img src="./docs/demo/demo.gif" width="600" />
+
+## Install
+
+Download the latest binary from [GitHub Releases](https://github.com/mroth/gitmetal/releases). 
+Requires macOS 26 or newer on Apple Silicon.
 
 ## Rough speed comparisons
 
+<!--
 ```text
 Apple M2 Pro
 bradfitz/gitbrute              3.1 MH/s  ▏
 mroth/gitbrute                47.8 MH/s  █▏
 gitmetal (committer)           1.2 GH/s  ████████████████████████████▎
 gitmetal (whitespace)          2.1 GH/s  ██████████████████████████████████████████████████
+```
+-->
 
+```text
 Apple M4 Pro
 bradfitz/gitbrute              3.9 MH/s  ▏
 mroth/gitbrute                62.1 MH/s  ▉
@@ -23,7 +31,7 @@ gitmetal (committer)           1.7 GH/s  █████████████
 gitmetal (whitespace)          3.2 GH/s  ██████████████████████████████████████████████████
 ```
 
-On my M4 Pro, 8 character prefixes can typically be found in about a second.
+On a MacBook M4 Pro, 8 character prefixes can typically be found in under one second.
 
 ## How it works
 
