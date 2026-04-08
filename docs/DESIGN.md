@@ -1,0 +1,104 @@
+# Design: GPU-accelerated SHA-1 prefix search
+
+This document explains how gitmetal achieves gigahash-level throughput by
+splitting SHA-1 work between the CPU and GPU.
+
+## Background: SHA-1 block structure
+
+SHA-1 processes input in 64-byte (512-bit) blocks. Each block is compressed into
+a running 5-word (160-bit) state via 80 rounds of mixing. The final state is the
+hash digest.
+
+A git commit object looks like:
+
+    commit <length>\0<body>
+
+For a typical commit this is 200-400 bytes, which SHA-1 pads out to 4-7 blocks.
+
+## The key insight: partial precomputation
+
+The variant (the bytes we mutate during the search) always falls within a known
+region of the commit object. Every block _before_ the one containing the variant
+is identical across all candidates. The CPU compresses those prefix blocks once,
+producing an intermediate SHA-1 state. The GPU then only needs to compress the
+remaining "tail" blocks — typically 1-2 blocks instead of 4-7.
+
+This is implemented in `prepareSHA1SearchLayout()` in SHA1.swift:
+
+1. Preprocess the full commit object with SHA-1 padding (append 0x80 bit,
+   zero-pad, append 64-bit big-endian length).
+2. Locate which 64-byte block the variant starts in.
+3. CPU-compress all blocks before that one → `prefixState`.
+4. Pass `prefixState` + remaining `tailWords` to the GPU.
+
+## Mutation strategies and block alignment
+
+### Committer strategy
+
+Inserts a 16-byte hex counter into the committer name field. This lands in the
+middle of the commit object, so the variant typically falls in block 2-3 of 5-6.
+The GPU hashes ~2 tail blocks per candidate.
+
+### Whitespace strategy (~2x faster)
+
+Appends 48 bytes of space/tab encoded padding to the end of the commit message.
+The padding offset is carefully chosen so it starts exactly on a 64-byte block
+boundary. Since SHA-1 padding (the 0x80 byte and length field) occupies at most
+9 bytes after the variant, the variant + SHA-1 padding fit in a single final
+block. The GPU hashes just 1 block per candidate.
+
+The alignment calculation in `prepareWhitespaceMutation()` iterates to converge
+because the git object header (`commit <length>\0`) is itself variable-length —
+adding padding changes the body length, which changes the header length, which
+shifts the alignment. Three iterations are sufficient.
+
+## Metal shader design
+
+The shader (`SHA1PrefixSearch.metal`) is specialized per-search using Metal
+function constants:
+
+| Constant              | Purpose                                          |
+|-----------------------|--------------------------------------------------|
+| `kChunkCount`         | Number of 64-byte tail blocks to hash            |
+| `kVariantWordIndex`   | Word offset of the variant within the tail       |
+| `kVariantByteOffset`  | Byte offset within the variant's first word      |
+| `kVariantByteCount`   | Total variant bytes (16 for hex, 48 for ws)      |
+| `kVariantEncoding`    | 0 = hex (4 bits/byte), 1 = whitespace (1 bit/byte) |
+| `kIterationsPerThread`| Candidates per thread per dispatch (8)           |
+
+Using function constants rather than runtime branches lets the Metal compiler
+eliminate dead code paths and unroll loops with known bounds. The pipeline is
+compiled once per unique shape and cached.
+
+### Per-thread work
+
+Each GPU thread:
+
+1. Computes its candidate counter value from `start + gid + iteration * gridSize`.
+2. Copies the tail message words into registers.
+3. Patches the variant words by encoding the counter as hex digits or
+   space/tab bytes (`buildPatchedWord`).
+4. Runs SHA-1 compression on the tail blocks, starting from `prefixState`.
+5. Compares the resulting digest against the target prefix using a precision
+   bitmask (only the first N bits matter, where N = prefix hex chars * 4).
+6. On match, atomically writes the result.
+
+The shader uses `#pragma unroll` on all SHA-1 round loops and the chunk loop.
+The 80 rounds are split into four groups matching SHA-1's round functions, with
+the message schedule computed inline using the standard circular buffer trick
+(`W[round & 15]`).
+
+### Early exit
+
+Each thread checks an atomic `found` flag before starting a new iteration. Once
+any thread finds a match, remaining threads exit on their next iteration
+boundary. This wastes at most one iteration's worth of work across the grid.
+
+## Dispatch model
+
+The host dispatches `globalSize` threads (default 2^20 ≈ 1M) per command buffer.
+Each thread processes `kIterationsPerThread` (8) candidates, so each dispatch
+covers `globalSize * 8` candidates. The host loops, bumping the start counter,
+until a match is found or the 64-bit search space is exhausted.
+
+Progress is sampled every 100ms between dispatches for the terminal UI.
