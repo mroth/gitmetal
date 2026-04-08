@@ -9,7 +9,10 @@ DEMO_REPO := $(TMP_ROOT:%/=%)/gitmetal-demo
 GITMETAL_BIN := .build/release/gitmetal
 DEMO_PATH := $(CURDIR)/.build/release:$(PATH)
 
-.PHONY: demo demo-gif demo-repo demo-clean check-demo-tools
+.PHONY: build demo demo-gif demo-repo demo-clean check-demo-tools
+
+build:
+	swift build -c release
 
 demo: demo-gif
 
@@ -24,9 +27,6 @@ check-demo-tools:
 		fi; \
 	done
 
-$(GITMETAL_BIN):
-	swift build -c release
-
 demo-repo:
 	@rm -rf "$(DEMO_REPO)"
 	@mkdir -p "$(DEMO_REPO)"
@@ -40,7 +40,7 @@ demo-repo:
 		git commit -q -m "seed demo repo"
 	@echo "Prepared demo repository at $(DEMO_REPO)"
 
-demo-gif: check-demo-tools $(GITMETAL_BIN) demo-repo $(DEMO_TAPE)
+demo-gif: check-demo-tools build demo-repo $(DEMO_TAPE)
 	@mkdir -p "$(DEMO_DIR)"
 	@rm -f "$(DEMO_GIF)"
 	@cd "$(DEMO_DIR)" && \
