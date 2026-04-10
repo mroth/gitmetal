@@ -3,8 +3,8 @@ SHELL := /bin/bash
 
 TMP_ROOT := $(or $(TMPDIR),/tmp)
 DEMO_DIR := docs/demo
-DEMO_TAPE := $(DEMO_DIR)/demo.tape
-DEMO_GIF := $(DEMO_DIR)/demo.gif
+DEMO_TAPES := $(wildcard $(DEMO_DIR)/*.tape)
+DEMO_GIFS := $(DEMO_TAPES:.tape=.gif)
 DEMO_REPO := $(TMP_ROOT:%/=%)/gitmetal-demo
 GITMETAL_BIN := .build/release/gitmetal
 DEMO_PATH := $(CURDIR)/.build/release:$(PATH)
@@ -14,7 +14,7 @@ DEMO_PATH := $(CURDIR)/.build/release:$(PATH)
 build:
 	swift build -c release
 
-demo: demo-gif
+demo: $(DEMO_GIFS)
 
 check-demo-tools:
 	@for tool in vhs ffmpeg ttyd git swift; do \
@@ -40,16 +40,15 @@ demo-repo:
 		git commit -q -m "seed demo repo"
 	@echo "Prepared demo repository at $(DEMO_REPO)"
 
-demo-gif: check-demo-tools build demo-repo $(DEMO_TAPE)
-	@mkdir -p "$(DEMO_DIR)"
-	@rm -f "$(DEMO_GIF)"
+$(DEMO_DIR)/%.gif: $(DEMO_DIR)/%.tape check-demo-tools build demo-repo
+	@rm -f "$@"
 	@cd "$(DEMO_DIR)" && \
 		PATH="$(DEMO_PATH)" \
 		DEMO_REPO="$(DEMO_REPO)" \
-		vhs "$(notdir $(DEMO_TAPE))"
-	@echo "Wrote $(DEMO_GIF)"
+		vhs "$*.tape"
+	@echo "Wrote $@"
 
 demo-clean:
-	@rm -f "$(DEMO_GIF)"
+	@rm -f $(DEMO_GIFS)
 	@rm -rf "$(DEMO_REPO)"
-	@echo "Removed $(DEMO_GIF) and $(DEMO_REPO)"
+	@echo "Removed demo GIFs and $(DEMO_REPO)"
