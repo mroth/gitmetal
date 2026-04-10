@@ -73,3 +73,10 @@ third-party parsers may not handle unknown fields.
 | Committer name | Good — freeform field, hidden by default | Medium (~2 blocks) | gitmetal |
 | Message whitespace | Fragile — easily stripped by tooling | Fastest (~1 block) | gitmetal, lucky-commit |
 | Custom header | Poor — discouraged, silently dropped | Varies | gitc0ffee |
+
+----
+
+> [!WARNING]
+> This project was largely generated with AI assistance. I'm not a Swift or
+> GPU programming expert so I am unable to verify the code as thoroughly as
+> my other projects. Feedback is welcome.
