@@ -25,6 +25,8 @@ jobs:
       - name: Package tarball
         run: tar -czf gitmetal-${{ github.ref_name }}.tgz -C .build/release gitmetal
       - name: Create GitHub Release
-        run: gh release create ${{ github.ref_name }} gitmetal-${{ github.ref_name }}.tgz --generate-notes
+        run: >
+          gh release create ${{ github.ref_name }} gitmetal-${{ github.ref_name }}.tgz --generate-notes
+          || gh release upload ${{ github.ref_name }} gitmetal-${{ github.ref_name }}.tgz --clobber
         env:
           GH_TOKEN: ${{ github.token }}
