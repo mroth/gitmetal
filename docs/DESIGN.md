@@ -39,7 +39,8 @@ This is implemented in `prepareSearchLayout()` in SHA1.swift:
    zero-pad, append 64-bit big-endian length).
 2. Locate which 64-byte block the variant starts in.
 3. CPU-compress all blocks before that one → `prefixState`.
-4. Pass `prefixState` + remaining `tailWords` to the GPU.
+4. Pass `prefixState` + remaining `tailWords` (and `tailRoundInputs`, see below) to
+   the GPU.
 
 ## Mutation strategies and block alignment
 
@@ -47,9 +48,17 @@ This is implemented in `prepareSearchLayout()` in SHA1.swift:
 
 Inserts a 16-byte hex counter into the committer name field. This lands in the
 middle of the commit object, so the variant typically falls in block 2-3 of 5-6.
-The GPU hashes ~2 tail blocks per candidate.
+The GPU hashes ~2 tail blocks per candidate for a short commit message, plus one
+more for every additional 64 bytes of message.
 
-### Whitespace strategy (~2x faster)
+The blocks after the variant are the same for every candidate, but still have to
+be compressed since their input state differs. Their message schedule does not
+depend on that state though, so the CPU expands it once, adds in the round
+constants, and passes the results as `tailRoundInputs`. On an M4 Pro this
+measured 19% (SHA-1) and 26% (SHA-256) faster for a short message, and 41% and
+64% faster for a 1 KB commit.
+
+### Whitespace strategy (~1.5x faster or more)
 
 Appends 48 bytes of space/tab encoded padding to the end of the commit message.
 The padding offset is carefully chosen so it starts exactly on a 64-byte block
@@ -90,6 +99,7 @@ Each GPU thread:
 3. Patches the variant words by encoding the counter as hex digits or
    space/tab bytes (`buildPatchedWord`).
 4. Runs SHA-1 or SHA-256 compression on the tail blocks, starting from `prefixState`.
+   Blocks after the variant use their precomputed round inputs.
 5. Compares the resulting digest against the target prefix using a precision
    bitmask (only the first N bits matter, where N = prefix hex chars * 4).
 6. On match, atomically writes the result.

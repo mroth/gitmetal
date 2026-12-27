@@ -13,6 +13,8 @@ let sha1InitialState: [UInt32] = [
 struct SearchLayout {
     let prefixState: [UInt32]
     let tailWords: [UInt32]
+    /// Round inputs for each tail block, only valid for blocks that do not contain the variant.
+    let tailRoundInputs: [UInt32]
     let variantWordIndex: Int
     let variantByteOffset: Int
     let variantByteCount: Int
@@ -64,6 +66,16 @@ func placeholderVariantContext(data: Data, placeholderOffset: Int, placeholderBy
 
     let bytes = Array(preprocessed[alignedOffset..<end])
     return (alignedOffset / 4, byteOffset, bytes)
+}
+
+/// Expands a block into its message schedule, with the round constants already added.
+func sha1RoundInputs(block: ArraySlice<UInt32>) -> [UInt32] {
+    var schedule = Array(block)
+    for t in 16..<80 {
+        schedule.append((schedule[t - 3] ^ schedule[t - 8] ^ schedule[t - 14] ^ schedule[t - 16]).rotatedLeft(1))
+    }
+    let constants: [UInt32] = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6]
+    return schedule.enumerated().map { $1 &+ constants[$0 / 20] }
 }
 
 func sha1Compress(words: [UInt32], initialState: [UInt32] = sha1InitialState) -> [UInt32] {
@@ -144,6 +156,9 @@ func prepareSearchLayout(
     return SearchLayout(
         prefixState: prefixState,
         tailWords: tailWords,
+        tailRoundInputs: stride(from: 0, to: tailWords.count, by: 16).flatMap {
+            format.roundInputs(block: tailWords[$0..<($0 + 16)])
+        },
         variantWordIndex: variantContext.wordIndex - prefixWordCount,
         variantByteOffset: variantContext.byteOffset,
         variantByteCount: placeholderByteCount,

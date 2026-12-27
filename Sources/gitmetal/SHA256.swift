@@ -14,6 +14,19 @@ private let sha256RoundConstants: [UInt32] = [
     0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2,
 ]
 
+/// Expands a block into its message schedule, with the round constants already added.
+func sha256RoundInputs(block: ArraySlice<UInt32>) -> [UInt32] {
+    var schedule = Array(block)
+    for t in 16..<64 {
+        let w15 = schedule[t - 15]
+        let w2 = schedule[t - 2]
+        let s0 = w15.rotatedRight(7) ^ w15.rotatedRight(18) ^ (w15 >> 3)
+        let s1 = w2.rotatedRight(17) ^ w2.rotatedRight(19) ^ (w2 >> 10)
+        schedule.append(schedule[t - 16] &+ s0 &+ schedule[t - 7] &+ s1)
+    }
+    return zip(schedule, sha256RoundConstants).map { $0 &+ $1 }
+}
+
 func sha256Compress(words: [UInt32], initialState: [UInt32] = sha256InitialState) -> [UInt32] {
     precondition(words.count.isMultiple(of: 16), "SHA-256 compression requires complete 512-bit chunks")
     precondition(initialState.count == 8, "SHA-256 state must have eight words")
@@ -21,14 +34,7 @@ func sha256Compress(words: [UInt32], initialState: [UInt32] = sha256InitialState
     var state = initialState
 
     for chunkBase in stride(from: 0, to: words.count, by: 16) {
-        var schedule = Array(words[chunkBase..<(chunkBase + 16)])
-        for t in 16..<64 {
-            let w15 = schedule[t - 15]
-            let w2 = schedule[t - 2]
-            let s0 = w15.rotatedRight(7) ^ w15.rotatedRight(18) ^ (w15 >> 3)
-            let s1 = w2.rotatedRight(17) ^ w2.rotatedRight(19) ^ (w2 >> 10)
-            schedule.append(schedule[t - 16] &+ s0 &+ schedule[t - 7] &+ s1)
-        }
+        let roundInputs = sha256RoundInputs(block: words[chunkBase..<(chunkBase + 16)])
 
         var (a, b, c, d) = (state[0], state[1], state[2], state[3])
         var (e, f, g, h) = (state[4], state[5], state[6], state[7])
@@ -36,7 +42,7 @@ func sha256Compress(words: [UInt32], initialState: [UInt32] = sha256InitialState
         for round in 0..<64 {
             let sum1 = e.rotatedRight(6) ^ e.rotatedRight(11) ^ e.rotatedRight(25)
             let choice = (e & f) ^ (~e & g)
-            let temp1 = h &+ sum1 &+ choice &+ sha256RoundConstants[round] &+ schedule[round]
+            let temp1 = h &+ sum1 &+ choice &+ roundInputs[round]
             let sum0 = a.rotatedRight(2) ^ a.rotatedRight(13) ^ a.rotatedRight(22)
             let majority = (a & b) ^ (a & c) ^ (b & c)
             let temp2 = sum0 &+ majority

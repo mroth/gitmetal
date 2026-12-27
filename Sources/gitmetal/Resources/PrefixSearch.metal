@@ -15,6 +15,9 @@ constant uint kVariantByteCount [[function_constant(4)]];
 constant uint kVariantEncoding [[function_constant(5)]]; // 0 = hex, 1 = whitespace
 constant bool kIsSHA256 [[function_constant(6)]];
 constant uint kStateWords = kIsSHA256 ? 8u : 5u;
+constant uint kRounds = kIsSHA256 ? 64u : 80u;
+constant uint kVariantWordCount = (kVariantByteOffset + kVariantByteCount + 3u) / 4u;
+constant uint kLastVariantChunk = (kVariantWordIndex + kVariantWordCount - 1u) / 16u;
 
 inline uint buildPatchedWord(
     constant uchar *variantBytes,
@@ -124,6 +127,41 @@ inline void sha1Compress(thread uint *H, thread uint *W) {
     H[4] += E;
 }
 
+// As above, but for a block whose round inputs were precomputed by the host.
+inline void sha1CompressFixed(thread uint *H, constant uint *roundInputs) {
+    uint A = H[0];
+    uint B = H[1];
+    uint C = H[2];
+    uint D = H[3];
+    uint E = H[4];
+
+    #pragma unroll
+    for (uint round = 0u; round < 20u; ++round) {
+        SHA1_STEP((B & C) | ((~B) & D), 0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 20u; round < 40u; ++round) {
+        SHA1_STEP(B ^ C ^ D, 0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 40u; round < 60u; ++round) {
+        SHA1_STEP((B & C) | (B & D) | (C & D), 0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 60u; round < 80u; ++round) {
+        SHA1_STEP(B ^ C ^ D, 0u, roundInputs[round]);
+    }
+
+    H[0] += A;
+    H[1] += B;
+    H[2] += C;
+    H[3] += D;
+    H[4] += E;
+}
+
 #undef SHA1_STEP
 
 constant uint kSHA256RoundConstants[64] = {
@@ -215,6 +253,47 @@ inline void sha256Compress(thread uint *H, thread uint *W) {
     H[7] += I;
 }
 
+// As above, but for a block whose round inputs were precomputed by the host.
+inline void sha256CompressFixed(thread uint *H, constant uint *roundInputs) {
+    uint A = H[0];
+    uint B = H[1];
+    uint C = H[2];
+    uint D = H[3];
+    uint E = H[4];
+    uint F = H[5];
+    uint G = H[6];
+    uint I = H[7];
+
+    #pragma unroll
+    for (uint round = 0u; round < 16u; ++round) {
+        SHA256_STEP(0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 16u; round < 32u; ++round) {
+        SHA256_STEP(0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 32u; round < 48u; ++round) {
+        SHA256_STEP(0u, roundInputs[round]);
+    }
+
+    #pragma unroll
+    for (uint round = 48u; round < 64u; ++round) {
+        SHA256_STEP(0u, roundInputs[round]);
+    }
+
+    H[0] += A;
+    H[1] += B;
+    H[2] += C;
+    H[3] += D;
+    H[4] += E;
+    H[5] += F;
+    H[6] += G;
+    H[7] += I;
+}
+
 #undef SHA256_STEP
 
 kernel void prefixSearch(
@@ -227,6 +306,7 @@ kernel void prefixSearch(
     constant uchar *variantBytes [[buffer(6)]],
     device atomic_uint *found [[buffer(7)]],
     device ulong *matchedValue [[buffer(8)]],
+    constant uint *tailRoundInputs [[buffer(9)]],
     uint gid [[thread_position_in_grid]]
 ) {
     const uint fullWords = precisionBits / 32u;
@@ -247,6 +327,16 @@ kernel void prefixSearch(
 
         #pragma unroll
         for (uint chunkIndex = 0; chunkIndex < kChunkCount; ++chunkIndex) {
+            if (chunkIndex > kLastVariantChunk) {
+                constant uint *roundInputs = tailRoundInputs + chunkIndex * kRounds;
+                if (kIsSHA256) {
+                    sha256CompressFixed(H, roundInputs);
+                } else {
+                    sha1CompressFixed(H, roundInputs);
+                }
+                continue;
+            }
+
             uint W[16];
             const uint chunkBase = chunkIndex * 16u;
             #pragma unroll
@@ -254,7 +344,6 @@ kernel void prefixSearch(
                 W[t] = messageWords[chunkBase + t];
             }
 
-            const uint kVariantWordCount = (kVariantByteOffset + kVariantByteCount + 3u) / 4u;
             if (chunkBase <= kVariantWordIndex + kVariantWordCount - 1u && kVariantWordIndex <= chunkBase + 15u) {
                 const int firstLocalWord = int(kVariantWordIndex) - int(chunkBase);
                 #pragma unroll

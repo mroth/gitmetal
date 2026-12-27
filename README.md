@@ -27,11 +27,11 @@ gitmetal (whitespace)          2.1 GH/s  █████████████
 Apple M4 Pro
 bradfitz/gitbrute              3.9 MH/s  ▏
 mroth/gitbrute                 118 MH/s  █▋
-gitmetal (committer)           1.9 GH/s  ███████████████████████████▏
+gitmetal (committer)           2.3 GH/s  ████████████████████████████████▎
 gitmetal (whitespace)          3.5 GH/s  ██████████████████████████████████████████████████
 
 SHA-256 repositories
-gitmetal (committer)           0.7 GH/s  █████████▊
+gitmetal (committer)           0.9 GH/s  ████████████▍
 gitmetal (whitespace)          1.4 GH/s  ███████████████████▎
 ```
 
@@ -52,11 +52,13 @@ hashing speed and ecosystem compatibility.
 - **committer** (default): Inserts a 16-character hex suffix into the committer
   name field (e.g. `Jane Doe A1B2C3D4E5F6G7H8`). Hidden in normal `git log`
   output since it shows the author, not the committer. The variant lands in the
-  middle of the commit object, so the GPU hashes ~2 blocks per candidate.
+  middle of the commit object, so the GPU hashes ~2 blocks per candidate for a
+  short commit message, and more (so more slowly) as the message grows.
 
 - **whitespace**: Appends space/tab encoded padding to the end of the commit
   message, aligned so the GPU only hashes a single block per candidate —
-  roughly 2x faster. The padding is invisible in `git log` but can be stripped
+  roughly 1.5x faster for short messages, and unaffected by message length. The
+  padding is invisible in `git log` but can be stripped
   by editors, hooks, or `--cleanup`.
 
 [lucky-commit](https://github.com/not-an-aardvark/lucky-commit) uses a similar

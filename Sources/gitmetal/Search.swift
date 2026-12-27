@@ -83,6 +83,7 @@ final class MetalSearcher {
         let pipeline: MTLComputePipelineState
         let messageBuffer: MTLBuffer
         let stateBuffer: MTLBuffer
+        let roundInputsBuffer: MTLBuffer
         let variantBytes: [UInt8]
         let foundBuffer: MTLBuffer
         let resultBuffer: MTLBuffer
@@ -280,6 +281,9 @@ final class MetalSearcher {
         guard let stateBuffer = device.makeBuffer(copying: layout.prefixState) else {
             throw MetalSearcherError.dispatchFailed("failed to allocate initial state buffer")
         }
+        guard let roundInputsBuffer = device.makeBuffer(copying: layout.tailRoundInputs) else {
+            throw MetalSearcherError.dispatchFailed("failed to allocate round inputs buffer")
+        }
         guard let foundBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
             throw MetalSearcherError.dispatchFailed("failed to allocate result flag buffer")
         }
@@ -291,6 +295,7 @@ final class MetalSearcher {
             pipeline: pipeline,
             messageBuffer: messageBuffer,
             stateBuffer: stateBuffer,
+            roundInputsBuffer: roundInputsBuffer,
             variantBytes: layout.variantBytes,
             foundBuffer: foundBuffer,
             resultBuffer: resultBuffer
@@ -376,6 +381,7 @@ final class MetalSearcher {
         }
         encoder.setBuffer(resources.foundBuffer, offset: 0, index: 7)
         encoder.setBuffer(resources.resultBuffer, offset: 0, index: 8)
+        encoder.setBuffer(resources.roundInputsBuffer, offset: 0, index: 9)
 
         let threads = MTLSize(width: globalSize, height: 1, depth: 1)
         encoder.dispatchThreads(threads, threadsPerThreadgroup: dispatchConfiguration.threadsPerThreadgroup)

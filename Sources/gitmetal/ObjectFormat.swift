@@ -24,6 +24,13 @@ enum ObjectFormat: String, CaseIterable {
         }
     }
 
+    func roundInputs(block: ArraySlice<UInt32>) -> [UInt32] {
+        switch self {
+        case .sha1: sha1RoundInputs(block: block)
+        case .sha256: sha256RoundInputs(block: block)
+        }
+    }
+
     func hex(of data: Data) -> String {
         switch self {
         case .sha1: hexString(Insecure.SHA1.hash(data: data))
