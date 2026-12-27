@@ -1,7 +1,7 @@
-# Design: GPU-accelerated SHA-1 prefix search
+# Design: GPU-accelerated commit hash prefix search
 
 This document explains how gitmetal achieves gigahash-level throughput by
-splitting SHA-1 work between the CPU and GPU.
+splitting hashing work between the CPU and GPU.
 
 ## Background: SHA-1 block structure
 
@@ -15,15 +15,25 @@ A git commit object looks like:
 
 For a typical commit this is 200-400 bytes, which SHA-1 pads out to 4-7 blocks.
 
+## SHA-256 repositories
+
+Repositories created with `--object-format=sha256` name objects with SHA-256
+instead. gitmetal detects this via `git rev-parse --show-object-format`.
+
+SHA-256 uses the same 64-byte blocks and the same padding as SHA-1, so
+everything below about precomputation and alignment applies to both. Only the
+state size (8 words rather than 5) and the compression function (64 more
+expensive rounds rather than 80) differ.
+
 ## The key insight: partial precomputation
 
 The variant (the bytes we mutate during the search) always falls within a known
 region of the commit object. Every block _before_ the one containing the variant
 is identical across all candidates. The CPU compresses those prefix blocks once,
-producing an intermediate SHA-1 state. The GPU then only needs to compress the
+producing an intermediate hash state. The GPU then only needs to compress the
 remaining "tail" blocks — typically 1-2 blocks instead of 4-7.
 
-This is implemented in `prepareSHA1SearchLayout()` in SHA1.swift:
+This is implemented in `prepareSearchLayout()` in SHA1.swift:
 
 1. Preprocess the full commit object with SHA-1 padding (append 0x80 bit,
    zero-pad, append 64-bit big-endian length).
@@ -54,7 +64,7 @@ shifts the alignment. Three iterations are sufficient.
 
 ## Metal shader design
 
-The shader (`SHA1PrefixSearch.metal`) is specialized per-search using Metal
+The shader (`PrefixSearch.metal`) is specialized per-search using Metal
 function constants:
 
 | Constant              | Purpose                                          |
@@ -64,6 +74,7 @@ function constants:
 | `kVariantByteOffset`  | Byte offset within the variant's first word      |
 | `kVariantByteCount`   | Total variant bytes (16 for hex, 48 for ws)      |
 | `kVariantEncoding`    | 0 = hex (4 bits/byte), 1 = whitespace (1 bit/byte) |
+| `kIsSHA256`           | Selects the SHA-256 compression function         |
 | `kIterationsPerThread`| Candidates per thread per dispatch (8)           |
 
 Using function constants rather than runtime branches lets the Metal compiler
@@ -78,15 +89,19 @@ Each GPU thread:
 2. Copies the tail message words into registers.
 3. Patches the variant words by encoding the counter as hex digits or
    space/tab bytes (`buildPatchedWord`).
-4. Runs SHA-1 compression on the tail blocks, starting from `prefixState`.
+4. Runs SHA-1 or SHA-256 compression on the tail blocks, starting from `prefixState`.
 5. Compares the resulting digest against the target prefix using a precision
    bitmask (only the first N bits matter, where N = prefix hex chars * 4).
 6. On match, atomically writes the result.
 
-The shader uses `#pragma unroll` on all SHA-1 round loops and the chunk loop.
-The 80 rounds are split into four groups matching SHA-1's round functions, with
+The shader uses `#pragma unroll` on all round loops and the chunk loop.
+The 80 SHA-1 rounds are split into four groups matching SHA-1's round functions, with
 the message schedule computed inline using the standard circular buffer trick
 (`W[round & 15]`).
+
+The 64 SHA-256 rounds are likewise split into four separate loops of 16. This
+matters for speed: a single 64-round loop, or an outer loop around a 16-round
+one, measured about 3x slower on an M4 Pro.
 
 ### Early exit
 

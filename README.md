@@ -33,11 +33,14 @@ gitmetal (whitespace)          3.2 GH/s  █████████████
 
 On a MacBook M4 Pro, 8 character prefixes can typically be found in under one second.
 
+Repositories using the SHA-256 object format are detected automatically. SHA-256
+is more expensive to compute, so searches run at a bit under 40% of SHA-1 speed.
+
 ## How it works
 
 Vanity commit tools work by tweaking some part of the commit object and
-re-hashing until the SHA-1 prefix matches the target. They differ in *what*
-they mutate and *where* the variant lands in the SHA-1 input, which affects both
+re-hashing until the hash prefix matches the target. They differ in *what*
+they mutate and *where* the variant lands in the hash input, which affects both
 hashing speed and ecosystem compatibility.
 
 **gitmetal** supports two mutation strategies, selected via `--strategy`:
@@ -45,10 +48,10 @@ hashing speed and ecosystem compatibility.
 - **committer** (default): Inserts a 16-character hex suffix into the committer
   name field (e.g. `Jane Doe A1B2C3D4E5F6G7H8`). Hidden in normal `git log`
   output since it shows the author, not the committer. The variant lands in the
-  middle of the commit object, so the GPU hashes ~2 SHA-1 blocks per candidate.
+  middle of the commit object, so the GPU hashes ~2 blocks per candidate.
 
 - **whitespace**: Appends space/tab encoded padding to the end of the commit
-  message, aligned so the GPU only hashes a single SHA-1 block per candidate —
+  message, aligned so the GPU only hashes a single block per candidate —
   roughly 2x faster. The padding is invisible in `git log` but can be stripped
   by editors, hooks, or `--cleanup`.
 

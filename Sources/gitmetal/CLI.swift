@@ -7,7 +7,7 @@ extension Git.MutationStrategy: ExpressibleByArgument {}
 struct GitMetal: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "gitmetal",
-        abstract: "Search for SHA-1 vanity Git commit prefixes using Apple's Metal framework.",
+        abstract: "Search for vanity Git commit prefixes using Apple's Metal framework.",
         version: appVersion
     )
 
@@ -55,8 +55,8 @@ struct GitMetal: ParsableCommand {
             throw ValidationError("Missing hex prefix")
         }
 
-        guard prefix.count <= 40, prefix.allSatisfy(\.isHexDigit) else {
-            throw ValidationError("Prefix must be 1-40 hexadecimal characters")
+        guard prefix.allSatisfy(\.isHexDigit) else {
+            throw ValidationError("Prefix must contain only hexadecimal characters")
         }
     }
 
@@ -76,6 +76,7 @@ struct GitMetal: ParsableCommand {
 
         ui.printBenchmarkHeader(
             device: searcher.deviceName(),
+            format: input.format,
             shape: input.source,
             globalSize: globalSize
         )
@@ -85,6 +86,7 @@ struct GitMetal: ParsableCommand {
             placeholderOffset: input.prepared.placeholderOffset,
             globalSize: globalSize,
             encoding: strategy.encoding,
+            format: input.format,
             progress: quiet ? nil : ui.printBenchmarkProgress
         )
 
@@ -97,12 +99,18 @@ struct GitMetal: ParsableCommand {
         }
 
         let start = try parsedStart()
+        let format = try Git.objectFormat()
+        guard prefix.count <= format.hexLength else {
+            throw ValidationError("Prefix must be 1-\(format.hexLength) hexadecimal characters in a \(format.rawValue) repository")
+        }
+
         let commitBody = try Git.extractHeadCommit()
         let prepared = try strategy.prepare(commitBody: commitBody)
 
         if !quiet {
             ui.printSearchHeader(
                 device: searcher.deviceName(),
+                format: format,
                 prefix: prefix,
                 start: start,
                 globalSize: globalSize
@@ -116,10 +124,11 @@ struct GitMetal: ParsableCommand {
             start: start,
             globalSize: globalSize,
             encoding: strategy.encoding,
+            format: format,
             progress: quiet ? nil : ui.printSearchProgress
         )
 
-        let finalSHA = prepared.finalSHA1Hex(counter: result.counter)
+        let finalSHA = prepared.finalHex(counter: result.counter, format: format)
 
         if writeChanges {
             try prepared.applyToHead(counter: result.counter)
@@ -128,6 +137,7 @@ struct GitMetal: ParsableCommand {
                 attempts: result.attempts,
                 elapsed: result.elapsed,
                 counterHex: String(format: "%016llX", result.counter),
+                format: format,
                 finalSHA: finalSHA,
                 updatedHead: head
             )
@@ -136,6 +146,7 @@ struct GitMetal: ParsableCommand {
                 attempts: result.attempts,
                 elapsed: result.elapsed,
                 counterHex: String(format: "%016llX", result.counter),
+                format: format,
                 finalSHA: finalSHA,
                 updatedHead: nil,
                 rerunHint: "use --start 0x\(String(format: "%llX", result.counter)) --write \(prefix) to amend HEAD"
@@ -143,12 +154,13 @@ struct GitMetal: ParsableCommand {
         }
     }
 
-    private func benchmarkInput() throws -> (prepared: PreparedCommit, source: String) {
+    private func benchmarkInput() throws -> (prepared: PreparedCommit, format: ObjectFormat, source: String) {
+        let format = (try? Git.objectFormat()) ?? .sha1
         if let commitBody = try? Git.extractHeadCommit(),
            let headPrepared = try? strategy.prepare(commitBody: commitBody) {
-            return (headPrepared, "HEAD commit shape")
+            return (headPrepared, format, "HEAD commit shape")
         }
-        return (try Git.makeBenchmarkCommit(strategy: strategy), "synthetic fallback shape")
+        return (try Git.makeBenchmarkCommit(strategy: strategy, format: format), format, "synthetic fallback shape")
     }
 
     private func parsedStart() throws -> UInt64 {

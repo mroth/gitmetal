@@ -20,7 +20,7 @@ let package = Package(
             resources: [
                 // The shader is compiled from source at runtime. Embedding it keeps the
                 // executable self-contained and avoids needing the Metal Toolchain to build.
-                .embedInCode("Resources/SHA1PrefixSearch.metal"),
+                .embedInCode("Resources/PrefixSearch.metal"),
             ]
         ),
         .testTarget(

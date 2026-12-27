@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 struct PreparedCommit {
@@ -35,8 +34,8 @@ struct PreparedCommit {
         Data(finalizedObject(counter: counter).dropFirst(headerLength))
     }
 
-    func finalSHA1Hex(counter: UInt64) -> String {
-        sha1Hex(of: finalizedObject(counter: counter))
+    func finalHex(counter: UInt64, format: ObjectFormat) -> String {
+        format.hex(of: finalizedObject(counter: counter))
     }
 
     func applyToHead(counter: UInt64) throws {
@@ -57,6 +56,7 @@ enum GitError: LocalizedError, Equatable {
     case missingCommitter
     case invalidCommitterLine(String)
     case signedCommitUnsupported
+    case unknownObjectFormat(String)
     case gitFailed(String)
 
     var errorDescription: String? {
@@ -69,6 +69,8 @@ enum GitError: LocalizedError, Equatable {
             return "Could not parse committer line: \(line)"
         case .signedCommitUnsupported:
             return "Signed commits are not supported in this basic version; remove the signature first and try again"
+        case .unknownObjectFormat(let name):
+            return "Unsupported repository object format: \(name)"
         case .gitFailed(let message):
             return message
         }
@@ -83,12 +85,26 @@ enum Git {
         try runGitCommand(["cat-file", "-p", "HEAD"])
     }
 
+    static func objectFormat() throws -> ObjectFormat {
+        let data = try runGitCommand(["rev-parse", "--show-object-format"])
+        let name = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let format = ObjectFormat(rawValue: name) else {
+            throw GitError.unknownObjectFormat(name)
+        }
+        return format
+    }
+
+    // SHA-256 repositories store signatures under a separate header name.
+    private static func isSigned(_ commit: String) -> Bool {
+        commit.contains("\ngpgsig ") || commit.contains("\ngpgsig-sha256 ")
+    }
+
     static func prepareCommitterMutation(commitBody: Data) throws -> PreparedCommit {
         guard let commitString = String(data: commitBody, encoding: .utf8) else {
             throw GitError.notUTF8
         }
 
-        if commitString.contains("\ngpgsig ") {
+        if isSigned(commitString) {
             throw GitError.signedCommitUnsupported
         }
 
@@ -130,7 +146,7 @@ enum Git {
             throw GitError.notUTF8
         }
 
-        if commitString.contains("\ngpgsig ") {
+        if isSigned(commitString) {
             throw GitError.signedCommitUnsupported
         }
 
@@ -147,7 +163,7 @@ enum Git {
             of: "\\s+$", with: "", options: .regularExpression)
 
         // Build the git object with padding so the 48-byte placeholder starts at a
-        // 64-byte boundary. This ensures the GPU only hashes the final SHA-1 block.
+        // 64-byte boundary. This ensures the GPU only hashes the final block.
         //
         // Layout: [header][trimmed body]\n[space padding][48 placeholder bytes]
         //
@@ -204,11 +220,14 @@ enum Git {
         }
     }
 
-    static func makeBenchmarkCommit(strategy: MutationStrategy = .committer) throws -> PreparedCommit {
+    static func makeBenchmarkCommit(
+        strategy: MutationStrategy = .committer,
+        format: ObjectFormat = .sha1
+    ) throws -> PreparedCommit {
         let benchmarkBody = Data(
             """
-            tree 1111111111111111111111111111111111111111
-            parent 2222222222222222222222222222222222222222
+            tree \(String(repeating: "1", count: format.hexLength))
+            parent \(String(repeating: "2", count: format.hexLength))
             author Jane Doe <jane@example.com> 1711670400 +0000
             committer Jane Doe <jane@example.com> 1711670400 +0000
 
@@ -288,8 +307,4 @@ enum Git {
 
 func commitHeader(length: Int) -> Data {
     Data("commit \(length)\u{0}".utf8)
-}
-
-func sha1Hex(of data: Data) -> String {
-    Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }

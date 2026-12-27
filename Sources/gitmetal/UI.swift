@@ -32,22 +32,24 @@ final class TerminalUI {
         self.supportsDynamicUpdates = supportsANSI
     }
 
-    func printSearchHeader(device: String, prefix: String, start: UInt64, globalSize: Int) {
+    func printSearchHeader(device: String, format: ObjectFormat, prefix: String, start: UInt64, globalSize: Int) {
         writeBlock([
             heading("gitmetal"),
             row("mode", "vanity search"),
             row("device", device),
+            row("hash", format.rawValue),
             row("prefix", prefix),
             row("start", formatInteger(start)),
             row("dispatch", formatInteger(globalSize) + " threads"),
         ])
     }
 
-    func printBenchmarkHeader(device: String, shape: String, globalSize: Int) {
+    func printBenchmarkHeader(device: String, format: ObjectFormat, shape: String, globalSize: Int) {
         writeBlock([
             heading("gitmetal"),
             row("mode", "benchmark"),
             row("device", device),
+            row("hash", format.rawValue),
             row("target", "synthetic 36-bit prefix"),
             row("shape", shape),
             row("dispatch", formatInteger(globalSize) + " threads"),
@@ -114,6 +116,7 @@ final class TerminalUI {
         attempts: UInt64,
         elapsed: Duration,
         counterHex: String,
+        format: ObjectFormat,
         finalSHA: String,
         updatedHead: String?,
         rerunHint: String? = nil
@@ -125,7 +128,7 @@ final class TerminalUI {
             row("attempts", formatInteger(attempts)),
             row("elapsed", formatDuration(elapsed)),
             row("suffix", counterHex),
-            row("sha1", finalSHA),
+            row(format.rawValue, finalSHA),
         ]
 
         if let updatedHead {

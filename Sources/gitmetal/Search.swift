@@ -68,9 +68,10 @@ final class MetalSearcher {
     private static let benchmarkDuration: Duration = .seconds(5)
     private static let progressRefreshInterval: Duration = .milliseconds(100)
     private static let benchmarkPrecisionBits: UInt32 = 36
-    private static let benchmarkTarget: [UInt32] = [0, 0, 0, 0, 0]
+    private static let benchmarkTarget: [UInt32] = Array(repeating: 0, count: 8)
 
     private struct PipelineShape: Hashable {
+        let format: ObjectFormat
         let chunkCount: UInt32
         let variantWordIndex: UInt32
         let variantByteOffset: UInt32
@@ -107,7 +108,7 @@ final class MetalSearcher {
         guard let queue = device.makeCommandQueue(descriptor: queueDescriptor) else {
             throw MetalSearcherError.commandQueueCreationFailed
         }
-        let source = String(decoding: PackageResources.SHA1PrefixSearch_metal, as: UTF8.self)
+        let source = String(decoding: PackageResources.PrefixSearch_metal, as: UTF8.self)
 
         self.device = device
         self.queue = queue
@@ -125,18 +126,20 @@ final class MetalSearcher {
         start: UInt64,
         globalSize: Int,
         encoding: VariantEncoding = .hex,
+        format: ObjectFormat,
         progress: ((ProgressSnapshot, Int) -> Void)? = nil
     ) throws -> SearchResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
             placeholderOffset: placeholderOffset,
-            encoding: encoding
+            encoding: encoding,
+            format: format
         )
         let dispatchConfiguration = makeDispatchConfiguration(
             pipeline: resources.pipeline,
             globalSize: globalSize
         )
-        let (targetWords, precisionBits) = try makeTarget(prefix: prefix)
+        let (targetWords, precisionBits) = try makeTarget(prefix: prefix, hexLength: format.hexLength)
 
         var currentStart = start
         let searchStarted = clock.now
@@ -188,12 +191,14 @@ final class MetalSearcher {
         placeholderOffset: Int,
         globalSize: Int,
         encoding: VariantEncoding = .hex,
+        format: ObjectFormat,
         progress: ((ProgressSnapshot, Double) -> Void)? = nil
     ) throws -> BenchmarkResult {
         let resources = try makeSearchResources(
             objectWithHeader: objectWithHeader,
             placeholderOffset: placeholderOffset,
-            encoding: encoding
+            encoding: encoding,
+            format: format
         )
         let dispatchConfiguration = makeDispatchConfiguration(
             pipeline: resources.pipeline,
@@ -250,14 +255,17 @@ final class MetalSearcher {
     private func makeSearchResources(
         objectWithHeader: Data,
         placeholderOffset: Int,
-        encoding: VariantEncoding = .hex
+        encoding: VariantEncoding = .hex,
+        format: ObjectFormat
     ) throws -> SearchResources {
-        let layout = prepareSHA1SearchLayout(
+        let layout = prepareSearchLayout(
             data: objectWithHeader,
             placeholderOffset: placeholderOffset,
-            placeholderByteCount: encoding == .hex ? 16 : 48
+            placeholderByteCount: encoding == .hex ? 16 : 48,
+            format: format
         )
         let shape = PipelineShape(
+            format: format,
             chunkCount: UInt32(layout.tailWords.count / 16),
             variantWordIndex: UInt32(layout.variantWordIndex),
             variantByteOffset: UInt32(layout.variantByteOffset),
@@ -316,6 +324,7 @@ final class MetalSearcher {
         var iterationsPerThread = Self.iterationsPerThread
         var variantByteCount = shape.variantByteCount
         var variantEncoding = shape.variantEncoding.rawValue
+        var isSHA256 = shape.format == .sha256
 
         constants.setConstantValue(&chunkCount, type: .uint, index: 0)
         constants.setConstantValue(&variantWordIndex, type: .uint, index: 1)
@@ -323,8 +332,9 @@ final class MetalSearcher {
         constants.setConstantValue(&iterationsPerThread, type: .uint, index: 3)
         constants.setConstantValue(&variantByteCount, type: .uint, index: 4)
         constants.setConstantValue(&variantEncoding, type: .uint, index: 5)
+        constants.setConstantValue(&isSHA256, type: .bool, index: 6)
 
-        let function = try library.makeFunction(name: "sha1PrefixSearch", constantValues: constants)
+        let function = try library.makeFunction(name: "prefixSearch", constantValues: constants)
         let pipeline = try device.makeComputePipelineState(function: function)
         pipelineCache[shape] = pipeline
         return pipeline
@@ -382,13 +392,13 @@ final class MetalSearcher {
         return found != 0 ? resources.resultBuffer.contents().load(as: UInt64.self) : nil
     }
 
-    private func makeTarget(prefix: String) throws -> ([UInt32], Int) {
+    private func makeTarget(prefix: String, hexLength: Int) throws -> ([UInt32], Int) {
         guard prefix.allSatisfy(\.isHexDigit) else {
             throw CLIError("Prefix must be hexadecimal")
         }
 
-        let padded = prefix.padding(toLength: 40, withPad: "0", startingAt: 0)
-        let words = try stride(from: 0, to: 40, by: 8).map { index in
+        let padded = prefix.padding(toLength: hexLength, withPad: "0", startingAt: 0)
+        let words = try stride(from: 0, to: hexLength, by: 8).map { index in
             let start = padded.index(padded.startIndex, offsetBy: index)
             let end = padded.index(start, offsetBy: 8)
             guard let word = UInt32(padded[start..<end], radix: 16) else {

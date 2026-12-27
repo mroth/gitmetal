@@ -1,6 +1,6 @@
 import Foundation
 
-// CryptoKit handles whole-object SHA-1 for final verification, but the GPU search path needs
+// CryptoKit handles whole-object hashing for final verification, but the GPU search path needs
 // padded words plus an intermediate compression state that CryptoKit does not expose.
 let sha1InitialState: [UInt32] = [
     0x67452301,
@@ -10,7 +10,7 @@ let sha1InitialState: [UInt32] = [
     0xC3D2E1F0,
 ]
 
-struct SHA1SearchLayout {
+struct SearchLayout {
     let prefixState: [UInt32]
     let tailWords: [UInt32]
     let variantWordIndex: Int
@@ -19,15 +19,17 @@ struct SHA1SearchLayout {
     let variantBytes: [UInt8]
 }
 
-func paddedSHA1Size(for byteCount: Int) -> Int {
+// SHA-1 and SHA-256 share the same block size and padding, so everything here except the
+// compression function applies to both.
+func paddedMessageSize(for byteCount: Int) -> Int {
     if byteCount % 64 > 55 {
         return ((byteCount / 64) + 2) * 64
     }
     return ((byteCount / 64) + 1) * 64
 }
 
-func sha1Preprocess(data: Data) -> Data {
-    var output = Data(count: paddedSHA1Size(for: data.count))
+func padMessage(data: Data) -> Data {
+    var output = Data(count: paddedMessageSize(for: data.count))
     output.replaceSubrange(0..<data.count, with: data)
     output[data.count] = 0x80
 
@@ -37,9 +39,9 @@ func sha1Preprocess(data: Data) -> Data {
     return output
 }
 
-func sha1PreprocessedWords(data: Data) -> [UInt32] {
-    let preprocessed = sha1Preprocess(data: data)
-    precondition(preprocessed.count.isMultiple(of: 4), "SHA-1 preprocessed data must be word-aligned")
+func paddedMessageWords(data: Data) -> [UInt32] {
+    let preprocessed = padMessage(data: data)
+    precondition(preprocessed.count.isMultiple(of: 4), "Padded message must be word-aligned")
 
     return preprocessed.withUnsafeBytes { rawBuffer in
         let bytes = rawBuffer.bindMemory(to: UInt8.self)
@@ -53,12 +55,12 @@ func sha1PreprocessedWords(data: Data) -> [UInt32] {
 }
 
 func placeholderVariantContext(data: Data, placeholderOffset: Int, placeholderByteCount: Int) -> (wordIndex: Int, byteOffset: Int, bytes: [UInt8]) {
-    let preprocessed = sha1Preprocess(data: data)
+    let preprocessed = padMessage(data: data)
     let alignedOffset = placeholderOffset & ~0x3
     let byteOffset = placeholderOffset & 0x3
     let windowSize = ((byteOffset + placeholderByteCount + 3) / 4) * 4
     let end = alignedOffset + windowSize
-    precondition(end <= preprocessed.count, "Placeholder window must fit within preprocessed SHA-1 data")
+    precondition(end <= preprocessed.count, "Placeholder window must fit within the padded message")
 
     let bytes = Array(preprocessed[alignedOffset..<end])
     return (alignedOffset / 4, byteOffset, bytes)
@@ -126,15 +128,20 @@ func sha1Compress(words: [UInt32], initialState: [UInt32] = sha1InitialState) ->
     return state
 }
 
-func prepareSHA1SearchLayout(data: Data, placeholderOffset: Int, placeholderByteCount: Int = 16) -> SHA1SearchLayout {
-    let words = sha1PreprocessedWords(data: data)
+func prepareSearchLayout(
+    data: Data,
+    placeholderOffset: Int,
+    placeholderByteCount: Int = 16,
+    format: ObjectFormat
+) -> SearchLayout {
+    let words = paddedMessageWords(data: data)
     let variantContext = placeholderVariantContext(data: data, placeholderOffset: placeholderOffset, placeholderByteCount: placeholderByteCount)
     let firstVariantChunk = variantContext.wordIndex / 16
     let prefixWordCount = firstVariantChunk * 16
-    let prefixState = prefixWordCount > 0 ? sha1Compress(words: Array(words.prefix(prefixWordCount))) : sha1InitialState
+    let prefixState = prefixWordCount > 0 ? format.compress(words: Array(words.prefix(prefixWordCount))) : format.initialState
     let tailWords = Array(words.dropFirst(prefixWordCount))
 
-    return SHA1SearchLayout(
+    return SearchLayout(
         prefixState: prefixState,
         tailWords: tailWords,
         variantWordIndex: variantContext.wordIndex - prefixWordCount,

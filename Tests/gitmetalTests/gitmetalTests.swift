@@ -5,15 +5,15 @@ import Testing
 
 @Test func sha1PreprocessingPadsToSingleBlock() async throws {
     let data = Data("abc".utf8)
-    let preprocessed = sha1Preprocess(data: data)
+    let preprocessed = padMessage(data: data)
 
     #expect(preprocessed.count == 64)
     #expect(preprocessed.prefix(3) == Data("abc".utf8))
     #expect(preprocessed[3] == 0x80)
 }
 
-@Test func sha1PreprocessedWordsMatchExpectedEndianLayout() async throws {
-    let words = sha1PreprocessedWords(data: Data("abc".utf8))
+@Test func paddedMessageWordsMatchExpectedEndianLayout() async throws {
+    let words = paddedMessageWords(data: Data("abc".utf8))
 
     #expect(words.count == 16)
     #expect(words[0] == 0x61626380)
@@ -21,7 +21,7 @@ import Testing
 }
 
 @Test func sha1CompressMatchesKnownDigestState() async throws {
-    let words = sha1PreprocessedWords(data: Data("abc".utf8))
+    let words = paddedMessageWords(data: Data("abc".utf8))
     let state = sha1Compress(words: words)
 
     #expect(state == [0xA9993E36, 0x4706816A, 0xBA3E2571, 0x7850C26C, 0x9CD0D89D])
@@ -49,13 +49,14 @@ import Testing
     #expect(finalizedString.contains("committer Jane Doe 00000000000000AF <jane@example.com> 1711670400 +0000"))
 }
 
-@Test func signedCommitsAreRejected() async throws {
+@Test(arguments: ["gpgsig", "gpgsig-sha256"])
+func signedCommitsAreRejected(header: String) async throws {
     let commit = Data(
         """
         tree 1111111111111111111111111111111111111111
         author Jane Doe <jane@example.com> 1711670400 +0000
         committer Jane Doe <jane@example.com> 1711670400 +0000
-        gpgsig -----BEGIN SSH SIGNATURE-----
+        \(header) -----BEGIN SSH SIGNATURE-----
          abc123
          -----END SSH SIGNATURE-----
 
@@ -99,23 +100,40 @@ import Testing
     #expect(prepared.placeholderByteCount == 48)
     #expect(prepared.searchObject.count - prepared.placeholderOffset == 48)
 
-    // Placeholder offset should be on a 64-byte boundary within the SHA-1 input
+    // Placeholder offset should be on a 64-byte boundary within the hash input
     #expect(prepared.placeholderOffset % 64 == 0)
 }
 
-@Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Metal GPU required"))
-func metalSearchReturnsActualMatchingPrefix() async throws {
-    let prepared = try Git.makeBenchmarkCommit()
+@Test(arguments: ObjectFormat.allCases)
+func compressMatchesCryptoKit(format: ObjectFormat) async throws {
+    // Lengths straddle the points where padding spills into another block.
+    for length in [0, 3, 55, 56, 63, 64, 119, 120, 300] {
+        let data = Data((0..<length).map { UInt8($0 & 0xFF) })
+        let state = format.compress(words: paddedMessageWords(data: data))
+        let hex = state.map { String(format: "%08x", $0) }.joined()
+
+        #expect(hex == format.hex(of: data), "length \(length)")
+        #expect(hex.count == format.hexLength)
+    }
+}
+
+@Test(
+    .enabled(if: MTLCreateSystemDefaultDevice() != nil, "Metal GPU required"),
+    arguments: ObjectFormat.allCases, Git.MutationStrategy.allCases)
+func metalSearchReturnsActualMatchingPrefix(
+    format: ObjectFormat, strategy: Git.MutationStrategy
+) async throws {
+    let prepared = try Git.makeBenchmarkCommit(strategy: strategy, format: format)
     let searcher = try MetalSearcher()
     let result = try searcher.search(
         objectWithHeader: prepared.searchObject,
-        prefix: "0000",
+        prefix: "00000",
         placeholderOffset: prepared.placeholderOffset,
         start: 0,
-        globalSize: 4096
+        globalSize: 4096,
+        encoding: strategy.encoding,
+        format: format
     )
 
-    #expect(prepared.finalSHA1Hex(counter: result.counter).hasPrefix("0000"))
+    #expect(prepared.finalHex(counter: result.counter, format: format).hasPrefix("00000"))
 }
-
-
