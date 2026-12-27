@@ -17,7 +17,7 @@ Requires macOS 26 or newer on Apple Silicon.
 ```text
 Apple M2 Pro
 bradfitz/gitbrute              3.1 MH/s  ▏
-mroth/gitbrute                47.8 MH/s  █▏
+mroth/gitbrute                  78 MH/s  █▊
 gitmetal (committer)           1.2 GH/s  ████████████████████████████▎
 gitmetal (whitespace)          2.1 GH/s  ██████████████████████████████████████████████████
 ```
@@ -26,9 +26,13 @@ gitmetal (whitespace)          2.1 GH/s  █████████████
 ```text
 Apple M4 Pro
 bradfitz/gitbrute              3.9 MH/s  ▏
-mroth/gitbrute                62.1 MH/s  ▉
-gitmetal (committer)           1.7 GH/s  ██████████████████████████▌
-gitmetal (whitespace)          3.2 GH/s  ██████████████████████████████████████████████████
+mroth/gitbrute                 118 MH/s  █▋
+gitmetal (committer)           1.9 GH/s  ███████████████████████████▏
+gitmetal (whitespace)          3.5 GH/s  ██████████████████████████████████████████████████
+
+SHA-256 repositories
+gitmetal (committer)           0.7 GH/s  █████████▊
+gitmetal (whitespace)          1.4 GH/s  ███████████████████▎
 ```
 
 On a MacBook M4 Pro, 8 character prefixes can typically be found in under one second.
