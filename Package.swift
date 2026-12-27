@@ -18,7 +18,9 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             resources: [
-                .process("Resources"),
+                // The shader is compiled from source at runtime. Embedding it keeps the
+                // executable self-contained and avoids needing the Metal Toolchain to build.
+                .embedInCode("Resources/SHA1PrefixSearch.metal"),
             ]
         ),
         .testTarget(

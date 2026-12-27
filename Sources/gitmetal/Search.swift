@@ -8,7 +8,6 @@ enum VariantEncoding: UInt32 {
 
 enum MetalSearcherError: LocalizedError {
     case unavailable
-    case shaderSourceMissing
     case commandQueueCreationFailed
     case dispatchFailed(String)
     case searchSpaceExhausted
@@ -17,8 +16,6 @@ enum MetalSearcherError: LocalizedError {
         switch self {
         case .unavailable:
             return "Metal is not available on this machine"
-        case .shaderSourceMissing:
-            return "Could not load the Metal shader source"
         case .commandQueueCreationFailed:
             return "Could not create a Metal command queue"
         case .dispatchFailed(let message):
@@ -110,12 +107,7 @@ final class MetalSearcher {
         guard let queue = device.makeCommandQueue(descriptor: queueDescriptor) else {
             throw MetalSearcherError.commandQueueCreationFailed
         }
-        guard
-            let sourceURL = Bundle.module.url(forResource: "SHA1PrefixSearch", withExtension: "metal"),
-            let source = try? String(contentsOf: sourceURL, encoding: .utf8)
-        else {
-            throw MetalSearcherError.shaderSourceMissing
-        }
+        let source = String(decoding: PackageResources.SHA1PrefixSearch_metal, as: UTF8.self)
 
         self.device = device
         self.queue = queue
